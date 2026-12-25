@@ -28,6 +28,10 @@ public class Intake {
     private final float[] hsv = new float[3];
     private final ElapsedTime readTimer = new ElapsedTime();
     private final ElapsedTime yellowTimer = new ElapsedTime();
+    private final ElapsedTime ballTimer = new ElapsedTime(); //since a ball showed up
+    private final ElapsedTime lastBallTimer = new ElapsedTime(); //since yellow was last seen
+    private static final double maxGap = 0.12; //seconds yellow can drop out and still count as the same ball
+    private boolean sawBall = false;
     private boolean seesYellow = false;
     private double lastGain = -1;
 
@@ -56,6 +60,12 @@ public class Intake {
         return seesYellow && yellowTimer.seconds() >= yellowStopTime;
     }
 
+    //true when a ball has been seen for this many seconds, quick dropouts are ignored, doesn't stop anything
+    public boolean seesYellowFor(double seconds){
+        updateSensor();
+        return sawBall && lastBallTimer.seconds() <= maxGap && ballTimer.seconds() >= seconds;
+    }
+
     public boolean seesYellow(){
         updateSensor();
         return seesYellow;
@@ -80,6 +90,14 @@ public class Intake {
             yellowTimer.reset();
         }
         seesYellow = yellow;
+        if (yellow) {
+            //new ball, not just a quick dropout
+            if (!sawBall || lastBallTimer.seconds() > maxGap) {
+                ballTimer.reset();
+            }
+            sawBall = true;
+            lastBallTimer.reset();
+        }
     }
 
     //hue, saturation and brightness from the last reading, for tuning

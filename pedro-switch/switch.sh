@@ -5,6 +5,22 @@ set -e
 cd "$(dirname "$0")/.."
 TC=TeamCode/src/main/java/org/firstinspires/ftc/teamcode
 
+# the pedro opmodes were made from saved copies of the road runner ones
+# stops before touching anything if a road runner one changed since then
+CHANGED=0
+for F in autons/AutoRedRight:Autons teleops/TeleTest:TeleOp; do
+  SAVED=pedro-switch/${F%%:*}
+  NAME=$(basename "$SAVED")
+  if ! diff -u $SAVED.roadrunner.txt $TC/${F##*:}/$NAME.java; then
+    echo "$NAME changed since the pedro version was made, copy the changes above into $SAVED.java and update the .txt"
+    CHANGED=1
+  fi
+done
+if [ $CHANGED = 1 ]; then
+  echo "nothing was switched"
+  exit 1
+fi
+
 # gradle: swap road runner for pedro, bump sloth to the version pedro needs
 python3 - <<'PY'
 p = 'TeamCode/build.gradle'
@@ -19,7 +35,7 @@ open(p, 'w').write(s)
 PY
 
 # remove road runner files
-git rm -q -r --ignore-unmatch $TC/Drawing.java $TC/Localizer.java $TC/MecanumDrive.java \
+git rm -q -r -f --ignore-unmatch $TC/Drawing.java $TC/Localizer.java $TC/MecanumDrive.java \
   $TC/OTOSLocalizer.java $TC/PinpointLocalizer.java $TC/TankDrive.java \
   $TC/ThreeDeadWheelLocalizer.java $TC/TwoDeadWheelLocalizer.java $TC/Messages $TC/Tuning
 rm -rf $TC/Drawing.java $TC/Localizer.java $TC/MecanumDrive.java $TC/OTOSLocalizer.java \
@@ -28,6 +44,10 @@ rm -rf $TC/Drawing.java $TC/Localizer.java $TC/MecanumDrive.java $TC/OTOSLocaliz
 
 # add pedro config and tuners
 cp -r pedro-switch/pedro $TC/
+
+# opmodes: swap in the pedro versions
+cp pedro-switch/teleops/TeleTest.java $TC/TeleOp/TeleTest.java
+cp pedro-switch/autons/AutoRedRight.java $TC/Autons/AutoRedRight.java
 
 # turret: road runner pose types to pedro ones
 perl -pi -e '
@@ -40,7 +60,7 @@ perl -pi -e '
 ' $TC/ProgrammingBoards/Turret.java
 
 # anything still using road runner gets listed here
-if grep -rln "roadrunner\|MecanumDrive" $TC; then
+if grep -rln "acmerobotics.roadrunner\|MecanumDrive" $TC; then
   echo "^ these files still use road runner, fix them before building"
 else
   echo "switched to pedro, no road runner left"

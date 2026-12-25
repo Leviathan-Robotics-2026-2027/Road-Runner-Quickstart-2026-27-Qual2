@@ -37,6 +37,7 @@ public class Turret {
     //at 180 (facing backwards) it spins all the way around to -180
     public static double minAngle = -180;
     public static double maxAngle = 180;
+    public static double backRange = 35; //degrees each side of 180 that count as facing back
     public static double wrapBuffer = 15; //degrees past the limit before it spins around, stops flip-flopping at 180
 
     //aim gains, divided in the math so they stay normal numbers
@@ -179,6 +180,12 @@ public class Turret {
         historyAngles[i] = degrees;
         historyCount++;
         return degrees;
+    }
+
+    //true when the turret is within backRange of straight back, works for 180 and -180
+    public boolean isFacingBack() {
+        double degrees = Math.abs(turret.getCurrentPosition() * 360.0 / ticksPerRev) % 360;
+        return Math.abs(degrees - 180) <= backRange;
     }
 
     //turret angle at an earlier time in ms, from the saved history
@@ -640,6 +647,42 @@ public class Turret {
     //call every loop, turns the turret straight at the goal cell's april tags
     //returns false when it can't see any tags on that cell
     public boolean aimAtTag(Pose2d pose) {
+        return aimAtTag(pose.position.x > sideLineX ? 1 : -1, pose.heading.toDouble(), true);
+    }
+
+    //same but with no odometry, aims at whichever cell of this alliance's hive it sees the most tags on
+    public boolean aimAtTag() {
+        int side = sideWithTags();
+        return side != 0 && aimAtTag(side, 0, false);
+    }
+
+    //1 for the right cell, -1 for the left cell, 0 if no tags are seen on this alliance's hive
+    private int sideWithTags() {
+        LLResult result = limelight == null ? null : limelight.getLatestResult();
+        if (result == null || !result.isValid() || result.getStaleness() > maxStaleness) {
+            return 0;
+        }
+        int left = 0;
+        int right = 0;
+        for (LLResultTypes.FiducialResult tag : result.getFiducialResults()) {
+            double[] tagPosition = findTag(tag.getFiducialId());
+            if (tagPosition == null || Math.signum(tagPosition[1]) != Math.signum(goalY)) {
+                continue;
+            }
+            if (tagPosition[2] > 0) {
+                right++;
+            } else {
+                left++;
+            }
+        }
+        if (left == 0 && right == 0) {
+            return 0;
+        }
+        return right > left ? 1 : -1;
+    }
+
+    //heading is only used when knowsHeading is true
+    private boolean aimAtTag(int side, double heading, boolean knowsHeading) {
         if (limelight == null) {
             return false;
         }
@@ -662,11 +705,14 @@ public class Turret {
             double angleThen = angleAt(captureTime);
 
             //only use the cell we're shooting at, so tags on the other cell don't pull the aim
-            int side = pose.position.x > sideLineX ? 1 : -1;
             double centerY = Math.signum(goalY) * hiveCenterY; //center of all 4 tags, same as the center of the middle 2
             //camera direction on the field when the picture was taken
-            double cameraAngle = pose.heading.toDouble()
+            double cameraAngle = heading
                     + (cameraOnTurret ? Math.toRadians(angleThen) : 0) + Math.toRadians(cameraYaw);
+            if (!knowsHeading) {
+                //guesses it's looking straight at the cell, only matters when 1 tag is seen
+                cameraAngle = side > 0 ? Math.PI : 0;
+            }
             int n = 0;
             int centers = 0;
             double sumOffset = 0, sumTx = 0, sumOffsetSq = 0, sumOffsetTx = 0;

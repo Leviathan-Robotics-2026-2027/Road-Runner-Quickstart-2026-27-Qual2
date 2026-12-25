@@ -16,7 +16,8 @@ public class Transfer {
     public static double transferSpeed = 0.7; //full transfer speed, 0 to 1
     public static double shootSpeed = 0.9; //transfer speed when shooting, no color sensor, 0 to 1
     public static boolean useColorSensor = true; //false turns off the cs2 stop
-    public static double yellowStopTime = 0.25; //seconds yellow has to be seen before it stops
+    public static double yellowStopTime = 0.25; //seconds yellow has to be seen to count as 2 balls
+    public static double stopDelay = 0.25; //keeps running this long after 2 balls are found, then stops
 
     //struggle stop, stops when the speed jumps around or drops a lot
     public static boolean useStallStop = false; //off for now, true turns on the struggle stop
@@ -55,7 +56,7 @@ public class Transfer {
         sensor = hardwareMap.get(NormalizedColorSensor.class, "cs2");
     }
 
-    //runs the transfer, but won't feed once yellow has been seen for yellowStopTime
+    //runs the transfer, but won't feed once isStopped is true
     //negative power (outtake) always works
     public void runTransfer(double pwr){
         if (useColorSensor && pwr > 0 && isStopped()) {
@@ -126,10 +127,10 @@ public class Transfer {
         return power;
     }
 
-    //true when yellow has been seen for yellowStopTime
+    //true when yellow has been seen for yellowStopTime plus stopDelay
     public boolean isStopped(){
         updateSensor();
-        return seesYellow && yellowTimer.seconds() >= yellowStopTime;
+        return seesYellow && yellowTimer.seconds() >= yellowStopTime + stopDelay;
     }
 
     public boolean seesYellow(){

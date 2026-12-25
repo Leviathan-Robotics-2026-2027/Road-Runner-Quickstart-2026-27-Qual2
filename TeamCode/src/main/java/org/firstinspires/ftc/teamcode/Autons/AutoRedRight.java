@@ -20,6 +20,7 @@ import org.firstinspires.ftc.teamcode.MecanumDrive;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Flywheel;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Gate;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Intake;
+import org.firstinspires.ftc.teamcode.ProgrammingBoards.Ramp;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Transfer;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Turret;
 
@@ -45,6 +46,7 @@ public class AutoRedRight extends LinearOpMode {
     private Intake intakeBoard;
     private Transfer transferBoard;
     private Gate gate;
+    private Ramp ramp;
     private boolean intaking = false; //true runs both with the color sensors
     private boolean shooting = false; //true opens the gate, then runs both without the color sensors
     private boolean crossed = false; //true after the first cross
@@ -65,6 +67,7 @@ public class AutoRedRight extends LinearOpMode {
         intakeBoard = new Intake(hardwareMap);
         transferBoard = new Transfer(hardwareMap);
         gate = new Gate(hardwareMap); //starts closed
+        ramp = new Ramp(hardwareMap);
         flywheel = new Flywheel(hardwareMap);
         turret = new Turret(hardwareMap);
         turret.resetAngle(); //turret must face robot forward at init
@@ -97,7 +100,7 @@ public class AutoRedRight extends LinearOpMode {
                 .splineToSplineHeading(middleBack, Math.toRadians(0)) //turns to 270 on the way
                 //at x = 0, still moving
                 .afterDisp(0, () -> {
-                    //todo drop the ramp here once the ramp code exists
+                    ramp.drop();
                     intaking = true;
                 })
                 .splineToLinearHeading(secondFlowerSpot, Math.toRadians(-70))
@@ -133,12 +136,12 @@ public class AutoRedRight extends LinearOpMode {
 
         //intake stays on from the shot, then into the first flower
         run(intake());
-        //todo drop the ramp here once the ramp code exists
+        ramp.drop();
         run(toFirstFlower);
         run(shoot(firstFlowerTime)); //gate open and everything on, then all off
 
         run(backUp);
-        //todo raise the ramp here once the ramp code exists
+        ramp.raise();
 
         //everything is off until x = 0, then the ramp drops and the intake turns on
         run(secondFlower);
@@ -150,7 +153,7 @@ public class AutoRedRight extends LinearOpMode {
                 new SequentialAction(
                         new SleepAction(rampUpTime),
                         new InstantAction(() -> {
-                            //todo raise the ramp here once the ramp code exists
+                            ramp.raise();
                         }))));
         run(shoot()); //everything is off after
 
@@ -186,7 +189,7 @@ public class AutoRedRight extends LinearOpMode {
                     waitTimer = new ElapsedTime();
                 }
                 //not at speed yet, starts the hold time over
-                if (Math.abs(Flywheel.shotVelocity - flywheel.returnVel()) > readyTolerance) {
+                if (Math.abs(flywheel.getShotVelocity() - flywheel.returnVel()) > readyTolerance) {
                     readyTimer.reset();
                 }
                 return readyTimer.seconds() < readyHoldTime && waitTimer.seconds() < firstShotMaxWait;
@@ -228,7 +231,8 @@ public class AutoRedRight extends LinearOpMode {
     }
 
     private void updateBoards() {
-        flywheel.update(Flywheel.shotVelocity, battery.getVoltage());
+        flywheel.setFacingBack(turret.isFacingBack()); //lower speed and p when facing back
+        flywheel.update(flywheel.getShotVelocity(), battery.getVoltage());
 
         //tracks the hive on the robot's side, holds still near the middle
         Pose2d pose = drive.localizer.getPose();

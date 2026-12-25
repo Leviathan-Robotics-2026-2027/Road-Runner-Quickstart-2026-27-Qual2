@@ -12,6 +12,7 @@ import org.firstinspires.ftc.teamcode.ProgrammingBoards.Flywheel;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Gate;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Intake;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Transfer;
+import org.firstinspires.ftc.teamcode.ProgrammingBoards.Turret;
 
 //flywheel, intake and transfer run, for tuning the flywheel pidf
 //left bumper runs intake and transfer with the color sensors
@@ -19,6 +20,7 @@ import org.firstinspires.ftc.teamcode.ProgrammingBoards.Transfer;
 //gate is closed unless right bumper is held
 //square outtakes both at full speed
 //dpad up and down change both transfer speeds
+//turret isn't powered, turn it by hand to test the lower speed and p when facing back
 @Config
 @TeleOp(name = "FlywheelTest")
 public class FlywheelTest extends LinearOpMode {
@@ -35,6 +37,8 @@ public class FlywheelTest extends LinearOpMode {
         Intake intake = new Intake(hardwareMap);
         Transfer transfer = new Transfer(hardwareMap);
         Gate gate = new Gate(hardwareMap); //starts closed
+        Turret turret = new Turret(hardwareMap); //only read, never powered
+        turret.resetAngle(); //turret must face robot forward at init
         VoltageSensor battery = hardwareMap.voltageSensor.iterator().next();
 
         double startTransferSpeed = Transfer.transferSpeed;
@@ -60,7 +64,8 @@ public class FlywheelTest extends LinearOpMode {
                 Transfer.shootSpeed = Math.max(0, Math.min(1, startShootSpeed + transferChange));
             }
 
-            double testVelocity = Flywheel.shotVelocity; //only changes from the dashboard or the code
+            flywheel.setFacingBack(turret.isFacingBack());
+            double testVelocity = flywheel.getShotVelocity(); //lower when the turret faces back
             double error = flywheel.returnVel() - testVelocity;
             double percentError = (((flywheel.returnVel() - testVelocity)/testVelocity) * 100);
 
@@ -103,6 +108,8 @@ public class FlywheelTest extends LinearOpMode {
 
             telemetry.addData("Target", testVelocity);
             telemetry.addData("Actual", flywheel.returnVel());
+            telemetry.addData("turret angle", turret.getAngle());
+            telemetry.addData("facing back", turret.isFacingBack());
             telemetry.addData("transfer speed", Transfer.transferSpeed);
             telemetry.addData("transfer shoot speed", Transfer.shootSpeed);
             telemetry.addData("gate open", gate.isOpen());
