@@ -3,404 +3,270 @@ package org.firstinspires.ftc.teamcode.Autons;
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.TelemetryPacket;
-import com.acmerobotics.roadrunner.AccelConstraint;
 import com.acmerobotics.roadrunner.Action;
-import com.acmerobotics.roadrunner.AngularVelConstraint;
-import com.acmerobotics.roadrunner.MinVelConstraint;
-import com.acmerobotics.roadrunner.ProfileAccelConstraint;
-import com.acmerobotics.roadrunner.VelConstraint;
+import com.acmerobotics.roadrunner.InstantAction;
+import com.acmerobotics.roadrunner.ParallelAction;
 import com.acmerobotics.roadrunner.Pose2d;
 import com.acmerobotics.roadrunner.PoseVelocity2d;
 import com.acmerobotics.roadrunner.SequentialAction;
 import com.acmerobotics.roadrunner.SleepAction;
-import com.acmerobotics.roadrunner.TrajectoryActionBuilder;
 import com.acmerobotics.roadrunner.Vector2d;
 import com.qualcomm.robotcore.eventloop.opmode.Autonomous;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
-import java.util.Arrays;
-
 import org.firstinspires.ftc.teamcode.MecanumDrive;
-import org.firstinspires.ftc.teamcode.ProgrammingBoards.AutonEnd;
-import org.firstinspires.ftc.teamcode.ProgrammingBoards.BallSensor;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Flywheel;
+import org.firstinspires.ftc.teamcode.ProgrammingBoards.Gate;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Intake;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Transfer;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Turret;
 
+//movements from meep meep, every movement is its own path so things can go between them
 @Config
-@Autonomous
+@Autonomous(name = "AutoRedRight")
 public class AutoRedRight extends LinearOpMode {
-    public static double pickupDistance = 17; //inches it drives forward into the flower after the ramp drops
-    public static double firstShotMaxWait = 1; //most seconds it waits for the flywheel before the first shot
-    public static double firstShotExtraWait = 0.2; //extra seconds before the first shot
+    public static double firstShotMaxWait = 2; //most seconds it waits for the flywheel before the first shot
     public static double readyTolerance = 20; //ticks per second off the target that counts as up to speed
-    public static double readyHoldTime = 0.15; //seconds it has to stay up to speed, so passing through the target on the way up doesn't count
-    public static double cornerWait = 0; //seconds it sits in the corner
-    public static double preShootWait = 0.25; //seconds it waits before the transfer turns on for every shot
-    public static double farFlowerShotExtraWait = 0.15; //extra wait before the shot after the second flower
-    public static double firstRampEarlyTime = 0.5; //seconds before reaching the first flower that the ramp starts dropping
-    public static double rampEarlyTime = 0.75; //same for the second flower
-    public static double rampRetractDistance = 6; //inches out of the flower before the ramp goes up, happens while moving so it adds no time
-    public static double grabTime = 1.05; //seconds it sits in the first flower before backing out and raising the ramp
-    public static double farGrabTime = 1.05; //same for the second flower
-    public static double tagConfirmTime = 0.1; //seconds a tag has to stay in view to count, stops quick false sightings
-    public static double scanTime = 0.25; //seconds to look for a tag on the hive before giving up
-    public static double shootTime = 1.25; //seconds the transfer runs to shoot
-    public static double farPickupDistance = 13; //inches it moves into the far flower
-    public static double cornerSpeed = 1.25; //speed multiplier for the corner pickup moves, 1.25 saves about 0.5 seconds
-    public static double tippedFarShotDrop = 10; //flywheel ticks per second lower for the second flower shot when the hive was tipped
-    public static double lastShotExtraTurn = 2; //extra degrees right for the last shot, on top of afterCrossTurn
-    public static double afterCrossTurn = 5; //degrees the turret aims right of the goal once it has crossed sides
-    public static double crossSpeed = 0.75; //speed multiplier for crossing sides, lower keeps the wheels from slipping on the curve
+    public static double readyHoldTime = 0.15; //seconds it has to stay up to speed, so passing through on the way up doesn't count
+    public static double shootTime = 1; //seconds every shot takes
+    public static double firstFlowerTime = 2; //seconds everything runs with the gate open at the first flower
+    public static double secondFlowerTime = 2; //seconds it sits in the second flower with the intake on
+    public static double rampUpTime = 1; //seconds into the final shoot move that the ramp goes up
+    public static double intakeOffTime = 0.5; //seconds into the first cross that the intake turns off
 
+    public static double turretOffX = 13; //turret holds still while x is between - and + this
+
+    private MecanumDrive drive;
     private Flywheel flywheel;
     private Turret turret;
-    private MecanumDrive drive;
+    private VoltageSensor battery;
     private Intake intakeBoard;
     private Transfer transferBoard;
-    private BallSensor ballSensor;
-    private boolean rejecting = false; //spitting out a red or blue ball
-    private final ElapsedTime rejectTimer = new ElapsedTime(); //time since red or blue was last seen
-    private boolean intake = false; //true spins the intake
-    private Pose2d farFlower;
-    private Pose2d afterFlowerShot; //where it shoots after the second flower and the corner, same as farShot
-    private boolean transfer = false; //true spins the transfer
-    private boolean crossed = false; //true once it's on the other side, shots there re-aim with the limelight
-    private boolean tagAim = false; //true points the turret at the april tags when it sees them
-    private double velocityDrop = 0; //taken off the flywheel target
-    private VoltageSensor battery;
-    private FtcDashboard dashboard;
+    private Gate gate;
+    private boolean intaking = false; //true runs both with the color sensors
+    private boolean shooting = false; //true opens the gate, then runs both without the color sensors
+    private boolean crossed = false; //true after the first cross
 
     @Override
     public void runOpMode() throws InterruptedException {
+        //each path starts where the last one ends
+        Pose2d startPose = new Pose2d(63, -48, Math.toRadians(270)); //same as meep meep
+        Pose2d corner = new Pose2d(63, -63, Math.toRadians(270));
+        Pose2d middle = new Pose2d(0, -48, Math.toRadians(270));
+        Pose2d farSpot = new Pose2d(-48, -24, Math.toRadians(180));
+        Pose2d firstFlowerSpot = new Pose2d(-56, -24, Math.toRadians(180));
+        Pose2d middleBack = new Pose2d(0, -42, Math.toRadians(270));
+        Pose2d secondFlowerSpot = new Pose2d(23, -56, Math.toRadians(270));
+        Pose2d finalShootSpot = new Pose2d(54, -36, Math.toRadians(180));
+        Pose2d parkSpot = new Pose2d(-24, -62, Math.toRadians(180));
+
+        intakeBoard = new Intake(hardwareMap);
+        transferBoard = new Transfer(hardwareMap);
+        gate = new Gate(hardwareMap); //starts closed
         flywheel = new Flywheel(hardwareMap);
         turret = new Turret(hardwareMap);
         turret.resetAngle(); //turret must face robot forward at init
-        intakeBoard = new Intake(hardwareMap);
-        transferBoard = new Transfer(hardwareMap);
-        ballSensor = new BallSensor(hardwareMap);
         battery = hardwareMap.voltageSensor.iterator().next();
-        dashboard = FtcDashboard.getInstance();
-
-        Pose2d startPose = new Pose2d(58, -12, Math.toRadians(180)); //same as meep meep
         drive = new MecanumDrive(hardwareMap, startPose);
 
-        //paths from meep meep, each one starts where the last one ends
-        Pose2d pose0 = new Pose2d(50, -12, Math.toRadians(180)); //8 inches forward from the start, first shot
-        Pose2d pose1 = new Pose2d(24, -60, Math.toRadians(-90)); //at the flower
-        Pose2d facingFlower = new Pose2d(24, -60 + pickupDistance, Math.toRadians(-90)); //stops short, facing the flower
-        Pose2d scanPose = new Pose2d(48, -12, Math.toRadians(180)); //scans and shoots again here
-        farFlower = new Pose2d(-48, -31, Math.toRadians(180)); //second flower, stays facing 180 so it doesn't turn
-        Pose2d farShot = new Pose2d(farFlower.position.x - 10, -22, Math.toRadians(0)); //where the cross ends when it shoots, facing 0
-        afterFlowerShot = new Pose2d(farShot.position.x, -20, Math.toRadians(0)); //shoots here after the flower and the corner
-        Vector2d midway = new Vector2d(-20, -10); //first strafe of the cross, from meep meep
+        Action cornerPickup = drive.actionBuilder(startPose)
+                .strafeToLinearHeading(corner.position, corner.heading)
+                .build();
 
-        Action path0 = drive.actionBuilder(startPose)
-                .strafeTo(pose0.position)
+        //crosses to the other side in one move
+        Action firstCross = drive.actionBuilder(corner)
+                .setTangent(Math.toRadians(90)) //starts backwards
+                .splineToLinearHeading(new Pose2d(45, -50, Math.toRadians(270)), Math.toRadians(175)) //shapes the curve, no stop here
+                .splineToLinearHeading(middle, Math.toRadians(180))
+                .splineToSplineHeading(farSpot, Math.toRadians(120)) //turns to 180 on the way
                 .build();
-        Action path1 = drive.actionBuilder(pose0)
-                .splineToLinearHeading(facingFlower, Math.toRadians(-110))
-                .build();
-        Action pickup = drive.actionBuilder(facingFlower)
-                .strafeTo(pose1.position)
-                .build();
-        //goes straight back to the scan spot, turning on the way, ramp goes up once it's out of the flower
-        Action backToHive = drive.actionBuilder(pose1)
-                .afterDisp(rampRetractDistance, () -> intakeBoard.rampUp())
-                .strafeToLinearHeading(scanPose.position, scanPose.heading)
-                .build();
-        //crossing sides goes crossSpeed times faster than the other paths
-        VelConstraint crossVel = new MinVelConstraint(Arrays.asList(
-                drive.kinematics.new WheelVelConstraint(MecanumDrive.PARAMS.maxWheelVel * crossSpeed),
-                new AngularVelConstraint(MecanumDrive.PARAMS.maxAngVel * crossSpeed)));
-        AccelConstraint crossAccel = new ProfileAccelConstraint(
-                MecanumDrive.PARAMS.minProfileAccel * crossSpeed, MecanumDrive.PARAMS.maxProfileAccel * crossSpeed);
 
-        //cross for a tipped hive, it starts this right away and scans on the way
-        Action toFarShot = drive.actionBuilder(scanPose) //both moves in one, no stop between
-                .strafeToLinearHeading(midway, Math.toRadians(180), crossVel, crossAccel) //no turn during the strafe
-                //second strafe as a spline so it rounds the corner instead of stopping
-                .splineToSplineHeading(farShot, arcEndTangent(scanPose.position, midway, farShot.position), crossVel, crossAccel) //turn eases in and out
+        Action toFirstFlower = drive.actionBuilder(farSpot)
+                .strafeToLinearHeading(firstFlowerSpot.position, firstFlowerSpot.heading)
+                .build();
+
+        Action backUp = drive.actionBuilder(firstFlowerSpot)
+                .strafeToLinearHeading(farSpot.position, farSpot.heading)
+                .build();
+
+        //curves back across into the second flower in one move
+        Action secondFlower = drive.actionBuilder(farSpot)
+                .setTangent(Math.toRadians(-55)) //starts steep
+                .splineToSplineHeading(middleBack, Math.toRadians(0)) //turns to 270 on the way
+                //at x = 0, still moving
+                .afterDisp(0, () -> {
+                    //todo drop the ramp here once the ramp code exists
+                    intaking = true;
+                })
+                .splineToLinearHeading(secondFlowerSpot, Math.toRadians(-70))
+                .build();
+
+        Action finalShoot = drive.actionBuilder(secondFlowerSpot)
+                .setTangent(Math.toRadians(90)) //backs out first
+                .splineToLinearHeading(finalShootSpot, Math.toRadians(0)) //turns to 180 on the way
+                .build();
+
+        Action park = drive.actionBuilder(finalShootSpot)
+                .strafeToLinearHeading(parkSpot.position, parkSpot.heading)
                 .build();
 
         waitForStart();
         if (isStopRequested()) return;
 
-        run(path0);
-        waitForFlywheel(firstShotMaxWait); //shoots as soon as the flywheel is up to speed
-        run(new SleepAction(firstShotExtraWait));
-        intake = true; //intake starts after the 6 inches
-        shoot(); //done shooting, intake keeps going
-        runRampEarly(path1, firstRampEarlyTime); //stops facing the flower, ramp drops on the way
-        run(pickup); //drives forward into the flower
-        run(new SleepAction(grabTime)); //a little longer to grab the balls
-        run(backToHive); //back to where it shot the first time
-        //starts crossing right away and scans on the way, only stops to shoot if the hive is still standing
-        boolean hiveStanding = runAndScan(toFarShot);
-        if (hiveStanding) {
-            shoot(); //intake still on
-            intake = false; //intake off while crossing sides
-            Pose2d here = drive.localizer.getPose();
-            runRampEarly(rampEarlyTime, drive.actionBuilder(here)
-                    .strafeToLinearHeading(midway, Math.toRadians(180), crossVel, crossAccel) //same strafe as the tipped cross, no turn
-                    .splineToSplineHeading(farFlower, arcEndTangent(here.position, midway, farFlower.position), crossVel, crossAccel)
-                    .build());
-            intake = true; //movement done, intake back on
-            crossed = true;
-            turret.addAimOffset(-afterCrossTurn); //every shot after the cross aims a little right, counterclockwise is positive
-            turret.addAimOffset(-lastShotExtraTurn); //last shot aims a little more right
-            farFlowerAndShoot(); //picks up, turns around on the way to the shot spot and shoots
-            turret.addAimOffset(lastShotExtraTurn);
+        //flywheel and turret run the whole time from here, see updateBoards
+        //shoots as soon as the flywheel is up to speed
+        run(waitForFlywheel());
+        run(shoot());
 
-            //corner pickup off for now, goes straight to park
-            //cornerPickup(afterFlowerShot, null);
-            //shoot();
-        } else {
-            intake = true; //cross is done, intake back on
-            crossed = true;
-            turret.addAimOffset(-afterCrossTurn); //every shot after the cross aims a little right, counterclockwise is positive
-            run(new SleepAction(0.5)); //lets the flywheel settle before shooting
-            shoot(); //shoots the balls from the first flower
+        //drives into the corner with the intake on
+        run(intake());
+        run(cornerPickup);
 
-            //turns around on the way to the second flower, then the same flower and corner steps as the other case
-            runRampEarly(rampEarlyTime, drive.actionBuilder(farShot)
-                    .strafeToLinearHeading(farFlower.position, farFlower.heading)
-                    .build());
-            velocityDrop = tippedFarShotDrop; //lower speed for this shot only
-            turret.addAimOffset(-lastShotExtraTurn); //last shot aims a little more right
-            farFlowerAndShoot(); //picks up, turns around on the way to the shot spot and shoots
-            turret.addAimOffset(lastShotExtraTurn);
-            velocityDrop = 0;
-            //corner pickup off for now, goes straight to park
-            //cornerPickup(afterFlowerShot, null); //ends at the shot spot facing 0
-            //shoot(); //shoots on this side either way
-        }
+        //leaves right away, intake turns off a little into the cross
+        run(new ParallelAction(
+                firstCross,
+                new SequentialAction(new SleepAction(intakeOffTime), stopIntake())));
+        crossed = true;
+        run(shoot());
 
-        //parks at the end
-        run(drive.actionBuilder(afterFlowerShot)
-                .strafeTo(new Vector2d(-50, -62))
-                .build());
+        //intake stays on from the shot, then into the first flower
+        run(intake());
+        //todo drop the ramp here once the ramp code exists
+        run(toFirstFlower);
+        run(shoot(firstFlowerTime)); //gate open and everything on, then all off
 
-        AutonEnd.pose = drive.localizer.getPose(); //teleop starts here
-        AutonEnd.side = getClass().getSimpleName().replace("Auto", ""); //only the matching teleop uses it
+        run(backUp);
+        //todo raise the ramp here once the ramp code exists
+
+        //everything is off until x = 0, then the ramp drops and the intake turns on
+        run(secondFlower);
+        run(new SleepAction(secondFlowerTime)); //intake still on
+
+        //ramp goes up partway through the move, intake still on
+        run(new ParallelAction(
+                finalShoot,
+                new SequentialAction(
+                        new SleepAction(rampUpTime),
+                        new InstantAction(() -> {
+                            //todo raise the ramp here once the ramp code exists
+                        }))));
+        run(shoot()); //everything is off after
+
+        run(park);
+
+        //parked, everything stops
         flywheel.update(0, battery.getVoltage());
+        turret.spinTurret(0);
         intakeBoard.runIntake(0);
-        transferBoard.run(0);
+        transferBoard.runTransfer(0);
+        gate.close();
     }
 
-    //corner pickup from meep meep, starts and ends at the shot spot facing 0, intake stays on
-    //backOut is a spot to back up to first, null goes straight there
-    private void cornerPickup(Pose2d start, Vector2d backOut) {
-        Vector2d cornerFront = new Vector2d(-44, -60);
-        Vector2d corner = new Vector2d(-44, -68); //pushes into the wall
-        //corner moves go cornerSpeed times faster than the other paths
-        VelConstraint cornerVel = new MinVelConstraint(Arrays.asList(
-                drive.kinematics.new WheelVelConstraint(MecanumDrive.PARAMS.maxWheelVel * cornerSpeed),
-                new AngularVelConstraint(MecanumDrive.PARAMS.maxAngVel * cornerSpeed)));
-        AccelConstraint cornerAccel = new ProfileAccelConstraint(
-                MecanumDrive.PARAMS.minProfileAccel * cornerSpeed, MecanumDrive.PARAMS.maxProfileAccel * cornerSpeed);
-        TrajectoryActionBuilder toCorner = drive.actionBuilder(start);
-        if (backOut != null) {
-            toCorner = toCorner.strafeTo(backOut, cornerVel, cornerAccel);
-        }
-        run(toCorner
-                .strafeToLinearHeading(cornerFront, Math.toRadians(270), cornerVel, cornerAccel)
-                .strafeTo(corner, cornerVel, cornerAccel)
-                .build());
-        run(new SleepAction(cornerWait));
-        //goes back exactly the way it came
-        run(drive.actionBuilder(new Pose2d(corner, Math.toRadians(270)))
-                .strafeTo(cornerFront, cornerVel, cornerAccel)
-                .strafeToLinearHeading(afterFlowerShot.position, afterFlowerShot.heading, cornerVel, cornerAccel)
-                .build());
+    //turns on the intake and transfer with the color sensors, same as left bumper in intake test
+    //stays on during the next moves until stopIntake
+    private Action intake() {
+        return new InstantAction(() -> intaking = true);
     }
 
-    //at the far flower facing 180: ramp drops, drives in, grabs, backs out, turns around on the way to the shot spot and shoots
-    private void farFlowerAndShoot() {
-        Vector2d pickupSpot = new Vector2d(farFlower.position.x - farPickupDistance, farFlower.position.y);
-        run(drive.actionBuilder(farFlower)
-                .strafeTo(pickupSpot) //forward into the flower
-                .build());
-        run(new SleepAction(farGrabTime)); //a little longer to grab the balls
-        //ramp goes up once it's out of the flower, still before the turn
-        run(drive.actionBuilder(new Pose2d(pickupSpot, farFlower.heading))
-                .afterDisp(rampRetractDistance, () -> intakeBoard.rampUp())
-                .strafeTo(farFlower.position) //backs out
-                .strafeToLinearHeading(afterFlowerShot.position, afterFlowerShot.heading) //turns around on the way to the shot spot
-                .build());
-        run(new SleepAction(farFlowerShotExtraWait));
-        shoot();
+    private Action stopIntake() {
+        return new InstantAction(() -> intaking = false);
     }
 
-    //waits preShootWait, then runs the transfer for shootTime
-    //after the cross the turret locks onto the april tags during the wait and the shot, odometry aim otherwise
-    private void shoot() {
-        tagAim = crossed;
-        run(new SleepAction(preShootWait));
-        transfer = true;
-        run(new SleepAction(shootTime));
-        transfer = false;
-        tagAim = false;
-    }
+    //done once the flywheel stays up to speed for readyHoldTime, or firstShotMaxWait runs out
+    private Action waitForFlywheel() {
+        return new Action() {
+            private ElapsedTime waitTimer = null;
+            private final ElapsedTime readyTimer = new ElapsedTime();
 
-    //end direction that makes the spline after a strafe one smooth curve instead of an s-bend
-    private static double arcEndTangent(Vector2d start, Vector2d corner, Vector2d end) {
-        double chord = directionTo(corner, end);
-        double into = directionTo(start, corner);
-        double bend = Math.atan2(Math.sin(chord - into), Math.cos(chord - into));
-        return chord + bend;
-    }
-
-    //direction in radians pointing from one spot to another
-    private static double directionTo(Vector2d from, Vector2d to) {
-        return Math.atan2(to.y - from.y, to.x - from.x);
-    }
-
-    //runs the intake, red or blue gets spit back out like teleop, no yellow stop
-    private void runIntake() {
-        int color = ballSensor.getColor();
-        if (color == BallSensor.RED || color == BallSensor.BLUE) {
-            rejecting = true;
-            rejectTimer.reset();
-        } else if (rejectTimer.seconds() >= BallSensor.rejectTime) {
-            rejecting = false;
-        }
-        intakeBoard.runIntake(rejecting ? -1 : intake ? 1 : 0);
-    }
-
-    //waits until the flywheel stays up to speed for readyHoldTime, or maxWait runs out
-    private void waitForFlywheel(double maxWait) {
-        ElapsedTime waitTimer = new ElapsedTime();
-        ElapsedTime readyTimer = new ElapsedTime();
-        boolean ready = false;
-        while (opModeIsActive() && waitTimer.seconds() < maxWait) {
-            drive.updatePoseEstimate();
-            Pose2d pose = drive.localizer.getPose();
-            double target = Flywheel.shotVelocity - velocityDrop;
-            flywheel.update(target, battery.getVoltage());
-            turret.aimAtGoal(pose, new PoseVelocity2d(new Vector2d(0, 0), 0));
-            runIntake();
-            transferBoard.run(transfer ? 1 : 0);
-            if (Math.abs(target - flywheel.returnVel()) <= readyTolerance) {
-                if (!ready) {
-                    ready = true;
+            @Override
+            public boolean run(TelemetryPacket packet) {
+                if (waitTimer == null) {
+                    waitTimer = new ElapsedTime();
+                }
+                //not at speed yet, starts the hold time over
+                if (Math.abs(Flywheel.shotVelocity - flywheel.returnVel()) > readyTolerance) {
                     readyTimer.reset();
                 }
-                if (readyTimer.seconds() >= readyHoldTime) {
-                    return;
-                }
-            } else {
-                ready = false;
+                return readyTimer.seconds() < readyHoldTime && waitTimer.seconds() < firstShotMaxWait;
             }
-        }
+        };
     }
 
-    //runs the action and looks for the hive tag during the first scanTime
-    //sees it: stops right there and returns true, doesn't see it: intake turns off and the action finishes, returns false
-    private boolean runAndScan(Action action) {
-        ElapsedTime scanTimer = new ElapsedTime();
-        ElapsedTime seenTimer = new ElapsedTime();
-        boolean seeing = false;
-        boolean scanning = true;
-        boolean running = true;
-        while (opModeIsActive() && running) {
-            TelemetryPacket packet = new TelemetryPacket();
-            running = action.run(packet);
-
-            flywheel.update(Flywheel.shotVelocity - velocityDrop, battery.getVoltage());
-            Pose2d pose = drive.localizer.getPose();
-            turret.aimAtGoal(pose, new PoseVelocity2d(new Vector2d(0, 0), 0));
-            runIntake();
-            transferBoard.run(transfer ? 1 : 0);
-            dashboard.sendTelemetryPacket(packet);
-
-            if (scanning) {
-                if (scanTimer.seconds() >= scanTime) {
-                    scanning = false;
-                    intake = false; //no tag, it's crossing now
-                } else if (turret.seesGoalTag(pose)) {
-                    //the tag has to stay in view the whole tagConfirmTime, one flicker doesn't count
-                    if (!seeing) {
-                        seeing = true;
-                        seenTimer.reset();
-                    }
-                    if (seenTimer.seconds() >= tagConfirmTime) {
-                        drive.setDrivePowers(new PoseVelocity2d(new Vector2d(0, 0), 0)); //stops to shoot
-                        return true;
-                    }
-                } else {
-                    seeing = false;
-                }
-            }
-        }
-        return false;
+    //opens the gate, waits for it, then runs the intake and transfer for shootTime without the color sensors, same as right bumper in flywheel test
+    //gate closes and everything stops after, unless intake() is called right after
+    private Action shoot() {
+        return shoot(shootTime);
     }
 
-    //how long a built path takes, road runner wraps paths in a sequential action so this looks inside
-    private static double moveTime(Action action) {
-        if (action instanceof MecanumDrive.FollowTrajectoryAction) {
-            return ((MecanumDrive.FollowTrajectoryAction) action).timeTrajectory.duration;
-        }
-        if (action instanceof SequentialAction) {
-            double total = 0;
-            for (Action a : ((SequentialAction) action).getInitialActions()) {
-                total += moveTime(a);
-            }
-            return total;
-        }
-        return 0;
+    //same but for a set number of seconds
+    private Action shoot(double seconds) {
+        return new SequentialAction(
+                new InstantAction(() -> {
+                    intaking = false;
+                    shooting = true;
+                }),
+                new SleepAction(Gate.openTime + seconds), //gate wait doesn't cut into the shot
+                new InstantAction(() -> {
+                    shooting = false;
+                }));
     }
 
-    private void runRampEarly(double early, Action action) {
-        runRampEarly(action, early);
-    }
-
-    //same as run, but the ramp starts dropping early seconds before the move ends
-    private void runRampEarly(Action action, double early) {
-        double dropAt = Math.max(0, moveTime(action) - early);
-        ElapsedTime moveTimer = new ElapsedTime();
-        boolean dropped = false;
-        boolean running = true;
-        while (opModeIsActive() && running) {
-            TelemetryPacket packet = new TelemetryPacket();
-            running = action.run(packet);
-            if (!dropped && moveTimer.seconds() >= dropAt) {
-                intakeBoard.rampDown();
-                dropped = true;
-            }
-
-            flywheel.update(Flywheel.shotVelocity - velocityDrop, battery.getVoltage());
-            Pose2d pose = drive.localizer.getPose();
-            turret.aimAtGoal(pose, new PoseVelocity2d(new Vector2d(0, 0), 0));
-            runIntake();
-            transferBoard.run(transfer ? 1 : 0);
-            dashboard.sendTelemetryPacket(packet);
-        }
-        intakeBoard.rampDown(); //makes sure it's down even if the move was cut short
-    }
-
-    //runs one action until it's done, keeps the flywheel updated like version 1
+    //runs one action until it's done, keeps everything else updated the whole time
     private void run(Action action) {
-        boolean running = true;
-        while (opModeIsActive() && running) {
+        while (opModeIsActive()) {
             TelemetryPacket packet = new TelemetryPacket();
-            running = action.run(packet);
-
-            double flywheelTarget = Flywheel.shotVelocity - velocityDrop;
-            flywheel.update(flywheelTarget, battery.getVoltage());
-            Pose2d pose = drive.localizer.getPose();
-            if (!(tagAim && turret.aimAtTag(pose))) {
-                turret.aimAtGoal(pose, new PoseVelocity2d(new Vector2d(0, 0), 0));
+            boolean running = action.run(packet);
+            FtcDashboard.getInstance().sendTelemetryPacket(packet);
+            //done, the next action starts right away so the motors don't stop in between
+            if (!running) {
+                return;
             }
-            runIntake();
-            transferBoard.run(transfer ? 1 : 0);
+            updateBoards();
+        }
+    }
 
-            packet.put("Velocity", flywheel.returnVel());
-            packet.put("targetVelocity", flywheelTarget);
-            dashboard.sendTelemetryPacket(packet);
+    private void updateBoards() {
+        flywheel.update(Flywheel.shotVelocity, battery.getVoltage());
+
+        //tracks the hive on the robot's side, holds still near the middle
+        Pose2d pose = drive.localizer.getPose();
+        if (Math.abs(pose.position.x) <= turretOffX) {
+            turret.brake();
+        } else if (!(shooting && crossed && turret.aimAtTag(pose))) {
+            //shots after the cross lock onto the april tags, this is for everything else or no tags seen
+            turret.aimAtGoal(pose, new PoseVelocity2d(new Vector2d(0, 0), 0));
+        }
+
+        //only open while shooting
+        if (shooting) {
+            gate.open();
+        } else {
+            gate.close();
+        }
+
+        if (shooting && !gate.isReady()) {
+            //gate is still opening
+            intakeBoard.runIntake(0);
+            transferBoard.runTransfer(0);
+        } else if (shooting) {
+            intakeBoard.runIntakeNoSensor(Intake.intakeSpeed);
+            transferBoard.runTransferNoSensor(Transfer.shootSpeed);
+        } else if (intaking) {
+            //transfer stops first, from struggling or cs2
+            transferBoard.runTransfer(1);
+            boolean transferStopped = transferBoard.isStalled()
+                    || (Transfer.useColorSensor && transferBoard.isStopped());
+            //intake only listens to cs1 once the transfer has stopped
+            if (transferStopped) {
+                intakeBoard.runIntake(1);
+            } else {
+                intakeBoard.runIntakeNoSensor(Intake.intakeSpeed);
+            }
+        } else {
+            intakeBoard.runIntake(0);
+            transferBoard.runTransfer(0);
         }
     }
 }

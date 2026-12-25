@@ -11,11 +11,11 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 public class Flywheel {
     //edit these live in the dashboard config tab
     //kV, kP, kD are divided by 10000 in the math so they stay whole-ish numbers
-    public static double shotVelocity = 760; //flywheel speed every auton and teleop uses, ticks per second
-    public static double kV = 10.2; //base power for a speed
+    public static double shotVelocity = 1430; //flywheel speed every auton and teleop uses, ticks per second
+    public static double kV = 4.6; //base power for a speed
     public static double kS = 0.01; //percent power to overcome friction
-    public static double kP = 75; //push back against speed error
-    public static double kD = 0.3; //damps fast changes
+    public static double kP = 50; //push back against speed error
+    public static double kD = 0.2; //damps fast changes
     public static double nominalVoltage = 12; //voltage kV and kS are tuned for
     public static boolean batteryScaling = true; //true scales the feedforward to the battery voltage
     public static double voltageSmoothing = 0.05; //0 to 1, how fast the battery reading follows changes, low ignores quick dips from other motors
@@ -30,7 +30,7 @@ public class Flywheel {
 
     public Flywheel(HardwareMap hardwareMap){
         flywheel = hardwareMap.get(DcMotorEx.class, "flywheel");
-        flywheel.setDirection(DcMotorSimple.Direction.REVERSE);
+        flywheel.setDirection(DcMotorSimple.Direction.FORWARD);
         //we do the pidf ourselves, the encoder is still read for velocity
         flywheel.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
         flywheel.setZeroPowerBehavior(DcMotor.ZeroPowerBehavior.FLOAT);

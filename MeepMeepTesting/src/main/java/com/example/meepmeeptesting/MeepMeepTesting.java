@@ -16,15 +16,34 @@ public class MeepMeepTesting {
         MeepMeep meepMeep = new MeepMeep(800);
 
         RoadRunnerBotEntity myBot = new DefaultBotBuilder(meepMeep)
+                .setDimensions(390 / 25.4, 420 / 25.4) //width, length in inches (390mm x 420mm)
                 // Set bot constraints: maxVel, maxAccel, maxAngVel, maxAngAccel, track width
                 .setConstraints(75, 75, Math.toRadians(270), Math.toRadians(270), 15)
                 .build();
 
         //just the cross to the other side, starts at the scan spot
-        myBot.runAction(myBot.getDrive().actionBuilder(new Pose2d(52, -12, Math.toRadians(180)))
-                .strafeToLinearHeading(new Vector2d(-20, -10), Math.toRadians(180), new TranslationalVelConstraint(63.75), new ProfileAccelConstraint(-38.25, 63.75))
-                //second strafe as a spline so it rounds the corner without stopping
-                .splineToLinearHeading(new Pose2d(-48, -30, Math.toRadians(0)), 2 * Math.atan2(-30 - -10, -48 - -20) - Math.atan2(-10 - -12, -20 - 52), new TranslationalVelConstraint(63.75), new ProfileAccelConstraint(-38.25, 63.75))
+        //.strafeToLinearHeading(new Vector2d(x, y), Math.toRadians(heading))
+        //.splineToLinearHeading(new Pose2d(x, y, Math.toRadians(heading)), Math.toRadians(tangent))
+        myBot.runAction(myBot.getDrive().actionBuilder(new Pose2d(63, -48, Math.toRadians(270)))
+                .waitSeconds(1)
+                .strafeToLinearHeading(new Vector2d(63, -63), Math.toRadians(270))
+                .setTangent(Math.toRadians(90)) //spline starts backwards, still stops here first
+                .splineToLinearHeading(new Pose2d(45, -50, Math.toRadians(270)), Math.toRadians(175)) //shapes the curve, no stop here
+                .splineToLinearHeading(new Pose2d(0, -48, Math.toRadians(270)), Math.toRadians(180))
+                .splineToSplineHeading(new Pose2d(-48, -24, Math.toRadians(180)), Math.toRadians(120)) //turns to 180 on the way
+                .waitSeconds(1)
+                .strafeToLinearHeading(new Vector2d(-56, -24), Math.toRadians(180))
+                .waitSeconds(1)
+                .strafeToLinearHeading(new Vector2d(-48, -24), Math.toRadians(180)) //backs up
+                .setTangent(Math.toRadians(-55)) //starts steep, stops here first
+                .splineToSplineHeading(new Pose2d(0, -42, Math.toRadians(270)), Math.toRadians(0)) //turns to 270 on the way
+                .splineToLinearHeading(new Pose2d(23, -56, Math.toRadians(270)), Math.toRadians(-70)) //starts flat
+                .waitSeconds(1)
+                .setTangent(Math.toRadians(90)) //backs out first
+                .splineToLinearHeading(new Pose2d(54, -36, Math.toRadians(180)), Math.toRadians(0)) //turns to 180 on the way
+                .waitSeconds(1)
+                .strafeToLinearHeading(new Vector2d(-24, -62), Math.toRadians(180))
+
                 .build());
 
         try {
