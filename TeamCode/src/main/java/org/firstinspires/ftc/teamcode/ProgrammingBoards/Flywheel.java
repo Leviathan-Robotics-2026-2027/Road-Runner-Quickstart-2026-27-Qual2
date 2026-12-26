@@ -18,6 +18,13 @@ public class Flywheel {
     public static double kD = 0.2; //damps fast changes
     public static double backVelocityDrop = 10; //shotVelocity is lower by this when the turret faces back
     public static double backPDrop = 10; //kP is lower by this when the turret faces back
+    //distance scaling, only on when setDistance is called
+    //shotVelocity and kP are for closeDistance, these are for farDistance, in between is a straight line
+    public static double closeDistance = 40; //inches to the goal, robot at -56, -13
+    public static double farDistance = 67.2; //inches to the goal, robot at -62, -62
+    public static double farVelocity = 1560;
+    public static double farP = 100;
+
     public static double nominalVoltage = 12; //voltage kV and kS are tuned for
     public static boolean batteryScaling = true; //true scales the feedforward to the battery voltage
     public static double voltageSmoothing = 0.05; //0 to 1, how fast the battery reading follows changes, low ignores quick dips from other motors
@@ -29,6 +36,7 @@ public class Flywheel {
     private double lastError = 0;
     private double lastPower = 0;
     private boolean facingBack = false;
+    private double farAmount = 0; //0 is close, 1 is far
     private double smoothVoltage = -1; //battery voltage with the quick dips smoothed out
 
     public Flywheel(HardwareMap hardwareMap){
@@ -44,9 +52,21 @@ public class Flywheel {
         this.facingBack = facingBack;
     }
 
-    //shotVelocity, lower when the turret faces back
+    //inches to the goal, call every loop to scale the speed and p, stays at close if this is never called
+    public void setDistance(double inches){
+        farAmount = Math.max(0, Math.min(1, (inches - closeDistance) / (farDistance - closeDistance)));
+    }
+
+    //shotVelocity, higher when far, lower when the turret faces back
     public double getShotVelocity(){
-        return facingBack ? shotVelocity - backVelocityDrop : shotVelocity;
+        double velocity = shotVelocity + farAmount * (farVelocity - shotVelocity);
+        return facingBack ? velocity - backVelocityDrop : velocity;
+    }
+
+    //kP, higher when far, lower when the turret faces back
+    public double getShotP(){
+        double p = kP + farAmount * (farP - kP);
+        return facingBack ? p - backPDrop : p;
     }
 
     //call every loop
@@ -81,8 +101,7 @@ public class Flywheel {
             //same speed needs the same numbers on any charge
             feedforward *= nominalVoltage / smoothVoltage;
         }
-        double p = facingBack ? kP - backPDrop : kP;
-        double feedback = (p * error + kD * derivative) / gainScale;
+        double feedback = (getShotP() * error + kD * derivative) / gainScale;
 
         //never drive backwards, just coast down if too fast
         lastPower = Math.max(0, Math.min(1, feedforward + feedback));

@@ -17,7 +17,7 @@ public class Transfer {
     public static double shootSpeed = 0.9; //transfer speed when shooting, no color sensor, 0 to 1
     public static boolean useColorSensor = true; //false turns off the cs2 stop
     public static double yellowStopTime = 0.25; //seconds yellow has to be seen to count as 2 balls
-    public static double stopDelay = 0.25; //keeps running this long after 2 balls are found, then stops
+    public static double stopDelay = 0.5; //keeps running this long after 2 balls are found, then stops
 
     //struggle stop, stops when the speed jumps around or drops a lot
     public static boolean useStallStop = false; //off for now, true turns on the struggle stop
