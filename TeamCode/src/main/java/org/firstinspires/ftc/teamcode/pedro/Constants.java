@@ -56,19 +56,17 @@ public class Constants {
 
     //path following, from the foresight tuner
     public static ForesightConfig foresightConfig = new ForesightConfig(c -> {
-        //primary is for more than 2.5 inches off, secondary is for closer
-        Controller primaryTranslationalForward = Controller.proportional(0.3191544581657772);
+        //the tuner also gave stronger ones for over 2.5 inches off (0.319 and 0.560), the jump to those was jerky
         Controller secondaryTranslationalForward = Controller.proportional(0.11791904432807072);
-        Controller primaryTranslationalLateral = Controller.proportional(0.5604774194969896);
         Controller secondaryTranslationalLateral = Controller.proportional(0.20708143027166745);
 
-        c.forwardTranslational.set(Controller.piecewise(secondaryTranslationalForward).put(2.5, primaryTranslationalForward));
-        c.strafeTranslational.set(Controller.piecewise(secondaryTranslationalLateral).put(2.5, primaryTranslationalLateral));
+        c.forwardTranslational.set(secondaryTranslationalForward);
+        c.strafeTranslational.set(secondaryTranslationalLateral);
 
         c.coast.set(Controller.proportionalFeedforward(0.011731874112177267));
         c.brake.set(Controller.proportionalFeedforward(0.009972092995350677));
 
-        c.headingFeedback.set(Controller.proportional(4.074746122323466));
+        c.headingFeedback.set(Controller.proportional(3.5)); //tuner gave 4.07, lower so it doesn't shake
         c.headingBrakeCoefficients.set(Vector2D.cartesian(0.07325051496413947, 0.004435205536639946));
 
         c.linearBrakeCoefficients.set(Matrix.diag(0.10477345899180797, 0.07923035620870268));

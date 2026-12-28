@@ -5,6 +5,7 @@ import com.acmerobotics.roadrunner.ProfileAccelConstraint;
 import com.acmerobotics.roadrunner.TranslationalVelConstraint;
 import com.acmerobotics.roadrunner.Vector2d;
 import com.noahbres.meepmeep.MeepMeep;
+import com.noahbres.meepmeep.core.colorscheme.scheme.ColorSchemeRedDark;
 import com.noahbres.meepmeep.roadrunner.DefaultBotBuilder;
 import com.noahbres.meepmeep.roadrunner.entity.RoadRunnerBotEntity;
 import javax.imageio.ImageIO;
@@ -21,29 +22,29 @@ public class MeepMeepTesting {
                 .setConstraints(75, 75, Math.toRadians(270), Math.toRadians(270), 15)
                 .build();
 
-        //just the cross to the other side, starts at the scan spot
-        //.strafeToLinearHeading(new Vector2d(x, y), Math.toRadians(heading))
-        //.splineToLinearHeading(new Pose2d(x, y, Math.toRadians(heading)), Math.toRadians(tangent))
-        myBot.runAction(myBot.getDrive().actionBuilder(new Pose2d(63, -48, Math.toRadians(270)))
-                .waitSeconds(1)
-                .strafeToLinearHeading(new Vector2d(63, -63), Math.toRadians(270))
-                .setTangent(Math.toRadians(90)) //spline starts backwards, still stops here first
-                .splineToLinearHeading(new Pose2d(45, -50, Math.toRadians(270)), Math.toRadians(175)) //shapes the curve, no stop here
-                .splineToLinearHeading(new Pose2d(0, -48, Math.toRadians(270)), Math.toRadians(180))
-                .splineToSplineHeading(new Pose2d(-48, -24, Math.toRadians(180)), Math.toRadians(120)) //turns to 180 on the way
-                .waitSeconds(1)
-                .strafeToLinearHeading(new Vector2d(-56, -24), Math.toRadians(180))
-                .waitSeconds(1)
-                .strafeToLinearHeading(new Vector2d(-48, -24), Math.toRadians(180)) //backs up
-                .setTangent(Math.toRadians(-55)) //starts steep, stops here first
-                .splineToSplineHeading(new Pose2d(0, -42, Math.toRadians(270)), Math.toRadians(0)) //turns to 270 on the way
-                .splineToLinearHeading(new Pose2d(23, -56, Math.toRadians(270)), Math.toRadians(-70)) //starts flat
-                .waitSeconds(1)
-                .setTangent(Math.toRadians(90)) //backs out first
-                .splineToLinearHeading(new Pose2d(54, -36, Math.toRadians(180)), Math.toRadians(0)) //turns to 180 on the way
-                .waitSeconds(1)
-                .strafeToLinearHeading(new Vector2d(-24, -62), Math.toRadians(180))
+        //just the first cross, shoot, then the first flower
+        myBot.runAction(myBot.getDrive().actionBuilder(new Pose2d(63, -63, Math.toRadians(270)))
+                .setTangent(Math.toRadians(90)) //starts backwards out of the corner
+                .splineToConstantHeading(new Vector2d(40, -44), Math.toRadians(174.3)) //one spline, ends pointing right along the strafe
+                .strafeTo(new Vector2d(-60, -34)) //one straight strafe, no turning
+                .waitSeconds(1) //shoots
+                //deep u into the flower, turns to 180 by the turning point
+                .setTangent(Math.toRadians(0)) //strafes away from the wall first, then turns
+                .splineToSplineHeading(new Pose2d(-55, -34, Math.toRadians(240)), Math.toRadians(0))
+                .splineToSplineHeading(new Pose2d(-47, -26, Math.toRadians(180)), Math.toRadians(90)) //turning point of the u, no stop here
+                .splineToConstantHeading(new Vector2d(-55, -18), Math.toRadians(180))
+                .splineToConstantHeading(new Vector2d(-60, -18), Math.toRadians(180)) //straight into the flower
+                .waitSeconds(2) //shoots from the flower
+                .build());
 
+        //other robot parked in the corner, 18 x 18, the tiny move is just so meep meep draws it there
+        RoadRunnerBotEntity parkedBot = new DefaultBotBuilder(meepMeep)
+                .setDimensions(18, 18)
+                .setColorScheme(new ColorSchemeRedDark())
+                .build();
+        parkedBot.runAction(parkedBot.getDrive().actionBuilder(new Pose2d(-63, -63, 0))
+                .strafeTo(new Vector2d(-62.9, -63))
+                .waitSeconds(60)
                 .build());
 
         try {
@@ -54,6 +55,7 @@ public class MeepMeepTesting {
                     .setDarkMode(true)
                     .setBackgroundAlpha(0.95f)
                     .addEntity(myBot)
+                    .addEntity(parkedBot)
                     .start();
         } catch (IOException e) {
             System.out.println("Could not find the image file in your Downloads folder!");

@@ -15,13 +15,8 @@ public class Intake {
     //edit these live in the dashboard config tab
     public static double intakeSpeed = 0.75; //full intake speed, 0 to 1
     public static boolean useColorSensor = false; //false turns off the cs1 stop
-    public static double yellowStopTime = 0.5; //seconds yellow has to be seen before it stops
 
-    public static double readEveryMs = 50; //only reads the sensor this often
     public static double gain = 10; //makes the sensor brighter, raise if colors read too dark
-
-    //any hue below this counts as yellow
-    public static double yellowBelow = 110;
 
     public DcMotorEx intake;
     private final NormalizedColorSensor sensor;
@@ -40,7 +35,7 @@ public class Intake {
         sensor = hardwareMap.get(NormalizedColorSensor.class, "cs1");
     }
 
-    //runs the intake, but won't pull in while yellow has been seen for yellowStopTime
+    //runs the intake, but won't pull in while yellow has been seen for 0.5 seconds
     //negative power (outtake) always works
     public void runIntake(double pwr){
         if (useColorSensor && pwr > 0 && isStopped()) {
@@ -54,10 +49,10 @@ public class Intake {
         intake.setPower(power);
     }
 
-    //true when yellow has been seen for yellowStopTime
+    //true when yellow has been seen for 0.5 seconds
     public boolean isStopped(){
         updateSensor();
-        return seesYellow && yellowTimer.seconds() >= yellowStopTime;
+        return seesYellow && yellowTimer.seconds() >= 0.5;
     }
 
     //true when a ball has been seen for this many seconds, quick dropouts are ignored, doesn't stop anything
@@ -73,7 +68,7 @@ public class Intake {
 
     private void updateSensor(){
         //too soon, keeps the last reading
-        if (readTimer.milliseconds() < readEveryMs) {
+        if (readTimer.milliseconds() < 50) { //only reads the sensor this often
             return;
         }
         readTimer.reset();
@@ -84,7 +79,7 @@ public class Intake {
         }
         NormalizedRGBA rgba = sensor.getNormalizedColors();
         Color.colorToHSV(rgba.toColor(), hsv);
-        boolean yellow = hsv[0] < yellowBelow;
+        boolean yellow = hsv[0] < 110; //any hue below this counts as yellow
         //timer starts when yellow first shows up
         if (yellow && !seesYellow) {
             yellowTimer.reset();

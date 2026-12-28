@@ -9,7 +9,7 @@ import com.qualcomm.robotcore.hardware.Servo;
 public class Ramp {
     //0 to 1, -1 means not set yet so the ramp won't move
     public static double upPosition = 0;
-    public static double downPosition = 0.47;
+    public static double downPosition = 0.67;
 
     public Servo ramp;
 

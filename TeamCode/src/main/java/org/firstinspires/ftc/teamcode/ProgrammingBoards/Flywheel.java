@@ -10,24 +10,14 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 @Config
 public class Flywheel {
     //edit these live in the dashboard config tab
-    //kV, kP, kD are divided by 10000 in the math so they stay whole-ish numbers
+    //kP and the hardcoded kV and kD are divided by 10000 in the math so they stay whole-ish numbers
     public static double shotVelocity = 1430; //flywheel speed every auton and teleop uses, ticks per second
-    public static double kV = 4.6; //base power for a speed
-    public static double kS = 0.01; //percent power to overcome friction
     public static double kP = 50; //push back against speed error
-    public static double kD = 0.2; //damps fast changes
-    public static double backVelocityDrop = 10; //shotVelocity is lower by this when the turret faces back
-    public static double backPDrop = 10; //kP is lower by this when the turret faces back
     //distance scaling, only on when setDistance is called
-    //shotVelocity and kP are for closeDistance, these are for farDistance, in between is a straight line
+    //shotVelocity and kP are for closeDistance, 1540 and 100 are for 67.2 inches (robot at -62, -62), in between is a curve that starts flat
     public static double closeDistance = 40; //inches to the goal, robot at -56, -13
-    public static double farDistance = 67.2; //inches to the goal, robot at -62, -62
-    public static double farVelocity = 1560;
-    public static double farP = 100;
 
-    public static double nominalVoltage = 12; //voltage kV and kS are tuned for
     public static boolean batteryScaling = true; //true scales the feedforward to the battery voltage
-    public static double voltageSmoothing = 0.05; //0 to 1, how fast the battery reading follows changes, low ignores quick dips from other motors
 
     private static final double gainScale = 10000;
 
@@ -54,19 +44,20 @@ public class Flywheel {
 
     //inches to the goal, call every loop to scale the speed and p, stays at close if this is never called
     public void setDistance(double inches){
-        farAmount = Math.max(0, Math.min(1, (inches - closeDistance) / (farDistance - closeDistance)));
+        double amount = Math.max(0, Math.min(1, (inches - closeDistance) / (67.2 - closeDistance))); //67.2 is the far distance
+        farAmount = (Math.exp(3 * amount) - 1) / (Math.exp(3) - 1); //starts flat, gets steep later, higher than 3 is flatter at the start
     }
 
     //shotVelocity, higher when far, lower when the turret faces back
     public double getShotVelocity(){
-        double velocity = shotVelocity + farAmount * (farVelocity - shotVelocity);
-        return facingBack ? velocity - backVelocityDrop : velocity;
+        double velocity = shotVelocity + farAmount * (1540 - shotVelocity); //1540 is the far velocity
+        return facingBack ? velocity - 10 : velocity; //a little lower when facing back
     }
 
     //kP, higher when far, lower when the turret faces back
     public double getShotP(){
-        double p = kP + farAmount * (farP - kP);
-        return facingBack ? p - backPDrop : p;
+        double p = kP + farAmount * (100 - kP); //100 is the far p
+        return facingBack ? p - 10 : p; //a little lower when facing back
     }
 
     //call every loop
@@ -90,18 +81,18 @@ public class Flywheel {
         double derivative = dt > 0 ? (error - lastError) / dt : 0;
         lastError = error;
 
-        double feedforward = kV / gainScale * targetVelocity + kS / 100;
+        double feedforward = 4.6 / gainScale * targetVelocity + 0.01 / 100; //kV 4.6 is base power for a speed, kS 0.01 is percent power to overcome friction
         if (batteryScaling) {
             //intake and other motors make the reading jump, so follow it slowly
             if (smoothVoltage < 0) {
                 smoothVoltage = batteryVoltage;
             } else {
-                smoothVoltage += voltageSmoothing * (batteryVoltage - smoothVoltage);
+                smoothVoltage += 0.05 * (batteryVoltage - smoothVoltage); //low number ignores quick dips from other motors
             }
             //same speed needs the same numbers on any charge
-            feedforward *= nominalVoltage / smoothVoltage;
+            feedforward *= 12 / smoothVoltage; //12 is the voltage kV and kS are tuned for
         }
-        double feedback = (getShotP() * error + kD * derivative) / gainScale;
+        double feedback = (getShotP() * error + 0.2 * derivative) / gainScale; //0.2 is kD, damps fast changes
 
         //never drive backwards, just coast down if too fast
         lastPower = Math.max(0, Math.min(1, feedforward + feedback));

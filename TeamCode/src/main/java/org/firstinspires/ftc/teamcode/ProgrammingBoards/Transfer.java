@@ -16,23 +16,11 @@ public class Transfer {
     public static double transferSpeed = 0.7; //full transfer speed, 0 to 1
     public static double shootSpeed = 0.9; //transfer speed when shooting, no color sensor, 0 to 1
     public static boolean useColorSensor = true; //false turns off the cs2 stop
-    public static double yellowStopTime = 0.25; //seconds yellow has to be seen to count as 2 balls
-    public static double stopDelay = 0.5; //keeps running this long after 2 balls are found, then stops
 
     //struggle stop, stops when the speed jumps around or drops a lot
     public static boolean useStallStop = false; //off for now, true turns on the struggle stop
-    public static double spinUpTime = 0.3; //seconds to ignore after it starts spinning
-    public static double fluctuationLimit = 0.7; //stops if speed jumps around more than this much of normal speed
-    public static double fluctuationSmoothing = 0.3; //how fast the jumpiness reading follows the motor, 0 to 1
-    public static double stallDrop = 0.5; //also stops if speed falls below this much of normal speed
-    public static double stallTime = 0.1; //seconds it has to struggle before it stops
     public static double stallStopDelay = 0.1; //keeps running this long after a struggle is found, then stops
-    public static double normalSmoothing = 0.1; //how fast normal speed follows the motor, 0 to 1
-    public static double readEveryMs = 50; //only reads the sensor this often
     public static double gain = 10; //makes the sensor brighter, raise if colors read too dark
-
-    //any hue below this counts as yellow
-    public static double yellowBelow = 110;
 
     public DcMotorEx transfer;
     private final NormalizedColorSensor sensor;
@@ -75,7 +63,7 @@ public class Transfer {
         return stalled;
     }
 
-    //how much the speed is jumping around, compare to fluctuationLimit
+    //how much the speed is jumping around, over 0.7 counts as struggling
     public double getFluctuation(){
         return fluctuation;
     }
@@ -102,35 +90,35 @@ public class Transfer {
         }
         double speed = Math.abs(transfer.getVelocity());
         //still spinning up, normal speed just follows the motor
-        if (runTimer.seconds() < spinUpTime) {
+        if (runTimer.seconds() < 0.3) { //ignores the start
             normalSpeed = speed;
             fluctuation = 0;
             return power;
         }
         //how far the speed is from normal, smoothed
         double off = normalSpeed > 0 ? Math.abs(speed - normalSpeed) / normalSpeed : 0;
-        fluctuation += fluctuationSmoothing * (off - fluctuation);
-        if (fluctuation > fluctuationLimit || speed < normalSpeed * stallDrop) {
+        fluctuation += 0.3 * (off - fluctuation); //follows the motor slowly
+        if (fluctuation > 0.7 || speed < normalSpeed * 0.5) { //speed jumps around more than 0.7 of normal, or falls below half of normal
             //timer starts when it first struggles
             if (!slow) {
                 slow = true;
                 slowTimer.reset();
-            } else if (slowTimer.seconds() >= stallTime) {
+            } else if (slowTimer.seconds() >= 0.1) { //has to struggle this long
                 stalled = true;
                 stallTimer.reset();
                 return stallStopDelay > 0 ? power : 0;
             }
         } else {
             slow = false;
-            normalSpeed += normalSmoothing * (speed - normalSpeed);
+            normalSpeed += 0.1 * (speed - normalSpeed); //follows the motor slowly
         }
         return power;
     }
 
-    //true when yellow has been seen for yellowStopTime plus stopDelay
+    //true when yellow has been seen for 0.75 seconds
     public boolean isStopped(){
         updateSensor();
-        return seesYellow && yellowTimer.seconds() >= yellowStopTime + stopDelay;
+        return seesYellow && yellowTimer.seconds() >= 0.25 + 0.5; //0.25 seconds of yellow counts as 2 balls, then runs 0.5 longer
     }
 
     public boolean seesYellow(){
@@ -140,7 +128,7 @@ public class Transfer {
 
     private void updateSensor(){
         //too soon, keeps the last reading
-        if (readTimer.milliseconds() < readEveryMs) {
+        if (readTimer.milliseconds() < 50) { //only reads the sensor this often
             return;
         }
         readTimer.reset();
@@ -151,7 +139,7 @@ public class Transfer {
         }
         NormalizedRGBA rgba = sensor.getNormalizedColors();
         Color.colorToHSV(rgba.toColor(), hsv);
-        boolean yellow = hsv[0] < yellowBelow;
+        boolean yellow = hsv[0] < 110; //any hue below this counts as yellow
         //timer starts when yellow first shows up
         if (yellow && !seesYellow) {
             yellowTimer.reset();

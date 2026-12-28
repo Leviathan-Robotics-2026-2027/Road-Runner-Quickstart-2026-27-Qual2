@@ -3,8 +3,11 @@ package org.firstinspires.ftc.teamcode.TeleOp;
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
+import com.pedropathing.api.Paths;
+import com.pedropathing.follower.Follower;
 import com.pedropathing.localization.Localizer;
 import com.pedropathing.math.Pose;
+import com.pedropathing.math.Twist;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
@@ -21,46 +24,38 @@ import org.firstinspires.ftc.teamcode.ProgrammingBoards.Turret;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 //everything is on gamepad 1
-//sticks drive, right trigger slows it down, slows by itself going into a wall
-//square resets the location to the start corner
+//sticks drive, slower while shooting, brakes hard when they're let go, right trigger slows it down
+//square resets the location to whichever corner it's in, picks the closest corner and heading from odometry
+//triangle drives to the shooting spot facing the hive, triangle again or moving a stick cancels it
 //left stick click switches the ramp between up and down, starts up
 //intakes by itself until it has 4 balls, transfer stops from cs2, then intake stops once cs1 sees the 4th ball
-//right bumper opens the gate, waits, then shoots
+//right bumper opens the gate, waits, then shoots, works on red, yellow and green
+//if it's blue, right bumper backs away from the hive and stops first, then shoots
 //flywheel runs the whole time
-//turret aims at the red hive with odometry, limelight fixes what's left
-//useScaling makes flywheel speed and p go up with distance, down a little when the turret faces back, off for now
-//light is red with no balls, yellow with 2, green with 4, starts green
+//turret aims at the red hive with the limelight, odometry fills in when it sees no tags
+//can shoot while moving, the turret and flywheel both make up for the robot's speed
+//useScaling makes flywheel speed and p go up with distance, down a little when the turret faces back
+//light is red with no balls, yellow with 2, green with 4, starts green, blue with 4 when too close to shoot
+//light blinks purple when it hasn't seen a tag for 3 seconds, flashes white with 15 seconds left
+//short buzz when the 4th ball is in
 @Config
 @TeleOp(name = "TeleTest")
 public class TeleTest extends LinearOpMode {
-    public static double driveSpeed = 1; //normal driving speed, 0 to 1
-    public static double brakeSpeed = 0.4; //speed with right trigger all the way pressed
-
-    public static boolean useScaling = false; //false always uses the same speed and p, set before init
-
-    //red left corner, robot faces 0
-    public static double startX = -63;
-    public static double startY = -63;
-    public static double startHeading = 0; //degrees
-
-    //wall slowdown, uses the robot's location
-    public static double wallSpot = 63; //inches from the field center to the robot's center when it touches a wall
-    public static double wallSlowDistance = 2; //inches from the wall where it starts slowing down
-    public static double wallMinSpeed = 0.2; //0 to 1, how much speed is left right at the wall
+    public static boolean useScaling = true; //false always uses the same speed and p, set before init
 
     public static double fullTime = 0.6; //seconds cs1 has to see a ball after the transfer stops before the intake stops and the light turns green
-    public static double lostTime = 0.5; //seconds cs2 can lose the balls before the light goes red
 
     @Override
     public void runOpMode() throws InterruptedException {
         //sends telemetry to both driver station and ftc dashboard
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
-        //only keeps track of where the robot is
-        Localizer localizer = Constants.createLocalizer(hardwareMap);
-        localizer.setPose(new Pose(startX, startY, Math.toRadians(startHeading)));
+        Follower follower = Constants.create(hardwareMap); //only drives when triangle is pressed
+        Localizer localizer = follower.localizer; //keeps track of where the robot is
+        localizer.setPose(new Pose(-63, -63, 0)); //red left corner, robot faces 0
+        follower.update(); //starts stopped and braking
         Drivetrain drivetrain = new Drivetrain(hardwareMap);
-        drivetrain.brakeMotors(); //stops when the sticks are let go
+        drivetrain.brakeMotors(); //motors hold still at 0 power
         Flywheel flywheel = new Flywheel(hardwareMap);
         Intake intake = new Intake(hardwareMap);
         Transfer transfer = new Transfer(hardwareMap);
@@ -70,6 +65,14 @@ public class TeleTest extends LinearOpMode {
         boolean rampDown = false;
         boolean lastStickButton = false;
         boolean lastSquare = false;
+        boolean lastTriangle = false;
+        boolean goingToSpot = false; //true while it drives itself to the shooting spot
+        boolean sticksLetGo = false; //sticks only cancel it after they were let go once
+        ElapsedTime spotTimer = new ElapsedTime(); //since triangle was pressed
+        ElapsedTime tagTimer = new ElapsedTime(); //since the limelight last saw a tag
+        ElapsedTime matchTimer = new ElapsedTime(); //since start
+        boolean backingUp = false; //true while it drives itself away from the hive, until it has stopped
+        boolean shooting = false; //stays true until the bumper is let go, even once the balls are gone
         Turret turret = new Turret(hardwareMap);
         turret.resetAngle(); //turret must face robot forward at init
         Light light = new Light(hardwareMap);
@@ -83,37 +86,109 @@ public class TeleTest extends LinearOpMode {
         VoltageSensor battery = hardwareMap.voltageSensor.iterator().next();
 
         waitForStart();
+        matchTimer.reset();
+        tagTimer.reset();
 
         while (opModeIsActive()) {
-            //corner reset, robot has to be in the start corner facing the start heading
+            //corner reset, works in any corner as long as the robot is pushed flat against both walls
             if (gamepad1.square && !lastSquare) {
-                localizer.setPose(new Pose(startX, startY, Math.toRadians(startHeading)));
+                localizer.setPose(cornerPose(localizer.pose())); //closest corner to where odometry thinks it is
                 turret.resetTagTrim();
+                goingToSpot = false;
             }
             lastSquare = gamepad1.square;
 
-            localizer.update();
+            //drives to the shooting spot on this side, turns to face the hive on the way
+            if (gamepad1.triangle && !lastTriangle) {
+                goingToSpot = !goingToSpot;
+                if (goingToSpot) {
+                    Pose from = localizer.pose();
+                    Pose spot = shootSpot(from);
+                    sticksLetGo = false;
+                    spotTimer.reset();
+                    drivetrain.brakeMotors(); //clears the stick driving first
+                    follower.follow(Paths.line(from, spot).linear(from, spot));
+                }
+            }
+            lastTriangle = gamepad1.triangle;
+
+            double sticks = Math.abs(gamepad1.left_stick_y) + Math.abs(gamepad1.left_stick_x) + Math.abs(gamepad1.right_stick_x);
+            if (goingToSpot) {
+                follower.update(); //also updates the location
+                sticksLetGo = sticksLetGo || sticks < 0.05;
+                //done, cancelled or blocked by something
+                if (isAt(shootSpot(localizer.pose()), localizer) || (sticksLetGo && sticks > 0.1) || spotTimer.seconds() > 4) {
+                    goingToSpot = false;
+                }
+            } else {
+                localizer.update();
+            }
+            if (!goingToSpot && !follower.idle()) {
+                follower.stop();
+                follower.drivetrain.stop(); //gives driving back
+            }
             Pose pose = localizer.pose();
+            Twist moving = localizer.twist();
 
             //drive
             double speed = gamepad1.left_stick_y;
             double turn = gamepad1.right_stick_x;
             double strafe = gamepad1.left_stick_x;
 
-            //slows down only the part of the move that's going into a wall
+            //blue light, holding right bumper drives away from the hive to x = 56 and stops before it shoots
+            //driver still controls y and turning, letting go of the bumper cancels it
+            double fromMiddle = Math.abs(pose.x());
+            boolean tooClose = fromMiddle < 42;
             double cos = Math.cos(pose.heading());
             double sin = Math.sin(pose.heading());
-            //sticks to field directions, forward and left are negative on the sticks
-            double fieldX = dampWall(-speed * cos + strafe * sin, pose.x());
-            double fieldY = dampWall(-speed * sin - strafe * cos, pose.y());
-            //back to stick directions
-            speed = -(fieldX * cos + fieldY * sin);
-            strafe = fieldX * sin - fieldY * cos;
+            double fieldVelX = moving.vx * cos - moving.vy * sin; //inches per second
+            boolean backedUp = fromMiddle >= 56 && Math.abs(fieldVelX) < 3; //all the way back and stopped
+            if (!gamepad1.right_bumper) {
+                backingUp = false;
+                shooting = false;
+            } else if (goingToSpot) {
+                backingUp = false;
+                shooting = false; //shoots once it's at the spot
+            } else if (tooClose && color == Light.green) {
+                //4 balls and too close, has to back up first, fewer than 4 can shoot from anywhere
+                shooting = false;
+                backingUp = true;
+            } else if (backingUp) {
+                if (backedUp) {
+                    backingUp = false;
+                    shooting = true;
+                }
+            } else {
+                shooting = true;
+            }
+            if (backingUp) {
+                double fieldX;
+                if (fromMiddle < 56) {
+                    //slows down close to 56, 0.7 is enough to keep moving
+                    fieldX = Math.max(0.7, Math.min(1, (56 - fromMiddle) * 0.1)) * (pose.x() < 0 ? -1 : 1);
+                } else {
+                    fieldX = Math.max(-1, Math.min(1, -fieldVelX * 0.04)); //far enough, brakes
+                }
+                double fieldY = -speed * sin - strafe * cos; //forward and left are negative on the sticks
+                speed = -(fieldX * cos + fieldY * sin);
+                strafe = fieldX * sin - fieldY * cos;
+            }
 
-            double scale = driveSpeed - (driveSpeed - brakeSpeed) * gamepad1.right_trigger;
+            double topSpeed = shooting || backingUp ? 0.5 : 0.8; //slower while shooting
+            double scale = topSpeed - (topSpeed - 0.4) * gamepad1.right_trigger; //0.4 speed with the trigger all the way pressed
             //keeps every wheel at 1 or less so it still goes the right direction
-            scale /= Math.max(1, Math.abs(speed) + Math.abs(turn) + Math.abs(strafe));
-            drivetrain.driveMotors(speed * scale, turn * scale, strafe * scale);
+            //backing up only runs at half, so it can use more of each wheel when the robot is diagonal
+            scale /= Math.max(1, (Math.abs(speed) + Math.abs(turn) + Math.abs(strafe)) * (backingUp ? 0.5 : 1));
+            if (goingToSpot) {
+                //follower is driving
+            } else if (!backingUp && sticks < 0.05) {
+                //sticks let go, pushes against the way it's still moving so it doesn't drift
+                drivetrain.driveMotors(brakePower(moving.vx, 3, 0.02),
+                        brakePower(moving.omega, 0.3, 0.1),
+                        brakePower(moving.vy, 3, 0.02));
+            } else {
+                drivetrain.driveMotors(speed * scale, turn * scale, strafe * scale);
+            }
 
             //one switch per click
             if (gamepad1.left_stick_button && !lastStickButton) {
@@ -127,27 +202,28 @@ public class TeleTest extends LinearOpMode {
             }
 
             //turret always aims at the hive from where the robot is
-            turret.updateTagTrim(pose, localizer.twist());
-            turret.aimAtGoal(pose, localizer.twist());
+            //limelight aims whenever it sees the tags, odometry only fills in between pictures and when there are none
+            turret.aimWithLimelight(pose, moving);
             if (useScaling) {
-                flywheel.setDistance(Turret.getDistanceToGoal(pose)); //faster and more p from far
+                //faster and more p from far, uses the moving distance while shooting
+                flywheel.setDistance(shooting ? Turret.getShotDistance(pose, moving) : Turret.getDistanceToGoal(pose));
                 flywheel.setFacingBack(turret.isFacingBack()); //lower speed and p when facing back
             }
 
             flywheel.update(flywheel.getShotVelocity(), battery.getVoltage());
 
             //only open while shooting
-            if (gamepad1.right_bumper) {
+            if (shooting) {
                 gate.open();
             } else {
                 gate.close();
             }
 
-            if (gamepad1.right_bumper && gate.isReady()) {
+            if (shooting && gate.isReady()) {
                 //shoots, ignores the color sensors
                 intake.runIntakeNoSensor(Intake.intakeSpeed);
                 transfer.runTransferNoSensor(Transfer.shootSpeed);
-            } else if (!gamepad1.right_bumper && !preloaded) {
+            } else if (!shooting && !preloaded) {
                 //always intaking, transfer stops from cs2, intake stops once all 4 are in
                 intake.runIntakeNoSensor(full ? 0 : Intake.intakeSpeed);
                 transfer.runTransfer(1);
@@ -157,12 +233,18 @@ public class TeleTest extends LinearOpMode {
                 transfer.runTransfer(0);
             }
 
-            //light keeps its color while shooting, then checks what's left
-            if (!gamepad1.right_bumper) {
+            //light keeps its color while shooting or backing up, then checks what's left
+            if (shooting) {
+                if (gate.isReady()) {
+                    preloaded = false;
+                    transferFull = false;
+                    full = false;
+                }
+            } else if (!backingUp) {
                 if (transfer.isStopped()) {
                     transferFull = true;
                     transferTimer.reset();
-                } else if (transferTimer.seconds() > lostTime) {
+                } else if (transferTimer.seconds() > 0.5) { //lost the balls for half a second
                     transferFull = false;
                     full = false;
                 }
@@ -171,15 +253,25 @@ public class TeleTest extends LinearOpMode {
                     fullTimer.reset();
                 }
                 if (transferFull && fullTimer.seconds() >= fullTime && intake.seesYellowFor(fullTime)) {
+                    if (!full) {
+                        gamepad1.rumble(100); //very short buzz, 4th ball is in
+                    }
                     full = true; //stays green until it shoots or cs2 loses the balls
                 }
-                color = full || preloaded ? Light.green : transferFull ? Light.yellow : Light.red;
-            } else if (gate.isReady()) {
-                preloaded = false;
-                transferFull = false;
-                full = false;
+                color = full || preloaded ? Light.green : transferFull ? Light.yellow : 0.28; //red
             }
-            light.setColor(color); //sent every loop so it's never off
+            boolean blue = tooClose && color == Light.green; //has 4 balls but too close to shoot
+            double shown = blue ? 0.611 : color;
+            if (turret.getTagCount() > 0) {
+                tagTimer.reset();
+            }
+            if (tagTimer.seconds() > 3 && tagTimer.seconds() % 1 < 0.25) {
+                shown = 0.722; //purple blink once a second, only aiming with odometry
+            }
+            if (matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
+                shown = matchTimer.seconds() % 0.3 < 0.15 ? 1 : 0; //flashes white for 3 seconds, 15 seconds left
+            }
+            light.setColor(shown);
 
             telemetry.addData("Target", flywheel.getShotVelocity());
             telemetry.addData("Actual", flywheel.returnVel());
@@ -188,7 +280,7 @@ public class TeleTest extends LinearOpMode {
             telemetry.addData("ramp", rampDown ? "down" : "up");
             telemetry.addData("gate open", gate.isOpen());
             telemetry.addData("transfer stopped", transfer.isStopped());
-            telemetry.addData("light", color == Light.green ? "green" : color == Light.yellow ? "yellow" : "red");
+            telemetry.addData("light", blue ? "blue" : color == Light.green ? "green" : color == Light.yellow ? "yellow" : "red");
             telemetry.addData("cs1 sees ball", intake.seesYellowFor(fullTime));
             telemetry.addData("cs1 hue", intake.getHue());
             telemetry.addData("cs2 hue", transfer.getHue());
@@ -204,13 +296,34 @@ public class TeleTest extends LinearOpMode {
         }
     }
 
-    //slows a move along x or y when it's close to that wall, moving away is never slowed
-    private static double dampWall(double power, double position) {
-        double distance = wallSpot - Math.abs(position);
-        if (power * position <= 0 || distance >= wallSlowDistance) {
-            return power;
+    //same shooting spot as the last qual, on whichever side the robot is on, facing the hive
+    static Pose shootSpot(Pose pose) {
+        double x = pose.x() > Turret.sideLineX ? 54 : -54;
+        double y = 11 * Math.signum(Turret.goalY);
+        return new Pose(x, y, Math.atan2(Turret.goalY - y, Turret.getGoalX(pose) - x));
+    }
+
+    //true once the robot is stopped within 2 inches and 4 degrees of the spot
+    static boolean isAt(Pose spot, Localizer localizer) {
+        Pose pose = localizer.pose();
+        Twist moving = localizer.twist();
+        double turned = Math.IEEEremainder(pose.heading() - spot.heading(), 2 * Math.PI);
+        return pose.distance(spot) < 2 && Math.abs(Math.toDegrees(turned)) < 4
+                && Math.hypot(moving.vx, moving.vy) < 3 && Math.abs(moving.omega) < 0.2;
+    }
+
+    //the closest corner to this pose, facing the closest of 0, 90, 180 or 270
+    static Pose cornerPose(Pose pose) {
+        return new Pose(pose.x() < 0 ? -63 : 63, pose.y() < 0 ? -63 : 63,
+                Math.PI / 2 * Math.round(pose.heading() / (Math.PI / 2)));
+    }
+
+    //power that stops the robot, more when it's faster, 0 once it's slower than stopped so the motor brakes hold it
+    //sticks are backwards from the robot's directions, so the same sign pushes against the move
+    static double brakePower(double velocity, double stopped, double gain) {
+        if (Math.abs(velocity) < stopped) {
+            return 0;
         }
-        double amount = Math.max(0, distance / wallSlowDistance); //1 at the start of the slowdown, 0 at the wall
-        return power * (wallMinSpeed + amount * (1 - wallMinSpeed));
+        return Math.max(-0.6, Math.min(0.6, velocity * gain)); //max 0.6 so the wheels don't slip
     }
 }

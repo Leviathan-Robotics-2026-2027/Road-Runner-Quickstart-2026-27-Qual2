@@ -7,7 +7,6 @@ import com.qualcomm.robotcore.hardware.Servo;
 //gobilda rgb indicator, it's set like a servo and the position picks the color
 @Config
 public class Light {
-    public static double red = 0.28; //lower turns off, higher looks orange
     public static double yellow = 0.388;
     public static double green = 0.5;
 
