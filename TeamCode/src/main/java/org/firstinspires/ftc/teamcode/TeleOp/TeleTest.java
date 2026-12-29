@@ -3,8 +3,6 @@ package org.firstinspires.ftc.teamcode.TeleOp;
 import com.acmerobotics.dashboard.FtcDashboard;
 import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
-import com.pedropathing.api.Paths;
-import com.pedropathing.follower.Follower;
 import com.pedropathing.localization.Localizer;
 import com.pedropathing.math.Pose;
 import com.pedropathing.math.Twist;
@@ -26,34 +24,34 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 //everything is on gamepad 1
 //sticks drive, slower while shooting, brakes hard when they're let go, right trigger slows it down
 //square resets the location to whichever corner it's in, picks the closest corner and heading from odometry
-//triangle drives to the shooting spot facing the hive, triangle again or moving a stick cancels it
+//hold triangle to aim with only the limelight, while the robot is still
 //left stick click switches the ramp between up and down, starts up
 //intakes by itself until it has 4 balls, transfer stops from cs2, then intake stops once cs1 sees the 4th ball
-//right bumper opens the gate, waits, then shoots, works on red, yellow and green
-//if it's blue, right bumper backs away from the hive and stops first, then shoots
+//right bumper opens the gate, waits, then shoots, works on red, orange and green
+//if closeCheck is on, right bumper backs away from the hive and stops first when it's too close with 4 balls
 //flywheel runs the whole time
-//turret aims at the red hive with the limelight, odometry fills in when it sees no tags
-//can shoot while moving, the turret and flywheel both make up for the robot's speed
+//limelight aims the turret whenever it is sure, odometry fills in when it sees no tags
+//turret only aims ahead for the robot speed while shooting
 //useScaling makes flywheel speed and p go up with distance, down a little when the turret faces back
-//light is red with no balls, yellow with 2, green with 4, starts green, blue with 4 when too close to shoot
-//light blinks purple when it hasn't seen a tag for 3 seconds, flashes white with 15 seconds left
+//light is red with no balls, orange with 2, green with 4
+//orange and green flash while the limelight and turret are locked on, white flashes with 15 seconds left
 //short buzz when the 4th ball is in
 @Config
 @TeleOp(name = "TeleTest")
 public class TeleTest extends LinearOpMode {
-    public static boolean useScaling = true; //false always uses the same speed and p, set before init
+    public static boolean useScaling = false; //false always uses the same speed and p, set before init
 
-    public static double fullTime = 0.6; //seconds cs1 has to see a ball after the transfer stops before the intake stops and the light turns green
+    public static boolean closeCheck = false; //off for now, true turns on backing up when it's too close to shoot
+
+    public static double fullTime = 0.6; //seconds cs1 has to see a ball after the transfer stops before the intake stops
 
     @Override
     public void runOpMode() throws InterruptedException {
         //sends telemetry to both driver station and ftc dashboard
         telemetry = new MultipleTelemetry(telemetry, FtcDashboard.getInstance().getTelemetry());
 
-        Follower follower = Constants.create(hardwareMap); //only drives when triangle is pressed
-        Localizer localizer = follower.localizer; //keeps track of where the robot is
+        Localizer localizer = Constants.createLocalizer(hardwareMap); //keeps track of where the robot is
         localizer.setPose(new Pose(-63, -63, 0)); //red left corner, robot faces 0
-        follower.update(); //starts stopped and braking
         Drivetrain drivetrain = new Drivetrain(hardwareMap);
         drivetrain.brakeMotors(); //motors hold still at 0 power
         Flywheel flywheel = new Flywheel(hardwareMap);
@@ -65,11 +63,6 @@ public class TeleTest extends LinearOpMode {
         boolean rampDown = false;
         boolean lastStickButton = false;
         boolean lastSquare = false;
-        boolean lastTriangle = false;
-        boolean goingToSpot = false; //true while it drives itself to the shooting spot
-        boolean sticksLetGo = false; //sticks only cancel it after they were let go once
-        ElapsedTime spotTimer = new ElapsedTime(); //since triangle was pressed
-        ElapsedTime tagTimer = new ElapsedTime(); //since the limelight last saw a tag
         ElapsedTime matchTimer = new ElapsedTime(); //since start
         boolean backingUp = false; //true while it drives itself away from the hive, until it has stopped
         boolean shooting = false; //stays true until the bumper is let go, even once the balls are gone
@@ -87,46 +80,16 @@ public class TeleTest extends LinearOpMode {
 
         waitForStart();
         matchTimer.reset();
-        tagTimer.reset();
 
         while (opModeIsActive()) {
             //corner reset, works in any corner as long as the robot is pushed flat against both walls
             if (gamepad1.square && !lastSquare) {
                 localizer.setPose(cornerPose(localizer.pose())); //closest corner to where odometry thinks it is
                 turret.resetTagTrim();
-                goingToSpot = false;
             }
             lastSquare = gamepad1.square;
 
-            //drives to the shooting spot on this side, turns to face the hive on the way
-            if (gamepad1.triangle && !lastTriangle) {
-                goingToSpot = !goingToSpot;
-                if (goingToSpot) {
-                    Pose from = localizer.pose();
-                    Pose spot = shootSpot(from);
-                    sticksLetGo = false;
-                    spotTimer.reset();
-                    drivetrain.brakeMotors(); //clears the stick driving first
-                    follower.follow(Paths.line(from, spot).linear(from, spot));
-                }
-            }
-            lastTriangle = gamepad1.triangle;
-
-            double sticks = Math.abs(gamepad1.left_stick_y) + Math.abs(gamepad1.left_stick_x) + Math.abs(gamepad1.right_stick_x);
-            if (goingToSpot) {
-                follower.update(); //also updates the location
-                sticksLetGo = sticksLetGo || sticks < 0.05;
-                //done, cancelled or blocked by something
-                if (isAt(shootSpot(localizer.pose()), localizer) || (sticksLetGo && sticks > 0.1) || spotTimer.seconds() > 4) {
-                    goingToSpot = false;
-                }
-            } else {
-                localizer.update();
-            }
-            if (!goingToSpot && !follower.idle()) {
-                follower.stop();
-                follower.drivetrain.stop(); //gives driving back
-            }
+            localizer.update();
             Pose pose = localizer.pose();
             Twist moving = localizer.twist();
 
@@ -135,10 +98,10 @@ public class TeleTest extends LinearOpMode {
             double turn = gamepad1.right_stick_x;
             double strafe = gamepad1.left_stick_x;
 
-            //blue light, holding right bumper drives away from the hive to x = 56 and stops before it shoots
+            //with closeCheck on, holding right bumper drives away from the hive to x = 56 and stops before it shoots
             //driver still controls y and turning, letting go of the bumper cancels it
             double fromMiddle = Math.abs(pose.x());
-            boolean tooClose = fromMiddle < 42;
+            boolean tooClose = closeCheck && fromMiddle < 42;
             double cos = Math.cos(pose.heading());
             double sin = Math.sin(pose.heading());
             double fieldVelX = moving.vx * cos - moving.vy * sin; //inches per second
@@ -146,9 +109,6 @@ public class TeleTest extends LinearOpMode {
             if (!gamepad1.right_bumper) {
                 backingUp = false;
                 shooting = false;
-            } else if (goingToSpot) {
-                backingUp = false;
-                shooting = false; //shoots once it's at the spot
             } else if (tooClose && color == Light.green) {
                 //4 balls and too close, has to back up first, fewer than 4 can shoot from anywhere
                 shooting = false;
@@ -174,14 +134,12 @@ public class TeleTest extends LinearOpMode {
                 strafe = fieldX * sin - fieldY * cos;
             }
 
-            double topSpeed = shooting || backingUp ? 0.5 : 0.8; //slower while shooting
+            double topSpeed = shooting || backingUp ? 0.5 : 1; //slower while shooting
             double scale = topSpeed - (topSpeed - 0.4) * gamepad1.right_trigger; //0.4 speed with the trigger all the way pressed
             //keeps every wheel at 1 or less so it still goes the right direction
             //backing up only runs at half, so it can use more of each wheel when the robot is diagonal
             scale /= Math.max(1, (Math.abs(speed) + Math.abs(turn) + Math.abs(strafe)) * (backingUp ? 0.5 : 1));
-            if (goingToSpot) {
-                //follower is driving
-            } else if (!backingUp && sticks < 0.05) {
+            if (!backingUp && Math.abs(speed) + Math.abs(turn) + Math.abs(strafe) < 0.05) {
                 //sticks let go, pushes against the way it's still moving so it doesn't drift
                 drivetrain.driveMotors(brakePower(moving.vx, 3, 0.02),
                         brakePower(moving.omega, 0.3, 0.1),
@@ -201,13 +159,20 @@ public class TeleTest extends LinearOpMode {
                 ramp.raise();
             }
 
-            //turret always aims at the hive from where the robot is
-            //limelight aims whenever it sees the tags, odometry only fills in between pictures and when there are none
-            turret.aimWithLimelight(pose, moving);
+            boolean still = Math.hypot(moving.vx, moving.vy) < 3 && Math.abs(Math.toDegrees(moving.omega)) < 10;
+            if (gamepad1.triangle && still) {
+                //only the tags, no odometry, holds its aim if it can't see any
+                if (!turret.aimAtTag(pose)) {
+                    turret.holdTarget();
+                }
+            } else {
+                turret.aimWithLimelight(pose, moving, shooting);
+            }
             if (useScaling) {
-                //faster and more p from far, uses the moving distance while shooting
-                flywheel.setDistance(shooting ? Turret.getShotDistance(pose, moving) : Turret.getDistanceToGoal(pose));
+                //faster and more p from far
+                flywheel.setDistance(Turret.getDistanceToGoal(pose));
                 flywheel.setFacingBack(turret.isFacingBack()); //lower speed and p when facing back
+                flywheel.setSideways(turret.isSideways()); //slightly lower when sideways
             }
 
             flywheel.update(flywheel.getShotVelocity(), battery.getVoltage());
@@ -233,10 +198,13 @@ public class TeleTest extends LinearOpMode {
                 transfer.runTransfer(0);
             }
 
-            //light keeps its color while shooting or backing up, then checks what's left
+            //light keeps its color while shooting until it's empty, then checks what's left
             if (shooting) {
                 if (gate.isReady()) {
                     preloaded = false;
+                    if (isEmpty(intake, transfer)) {
+                        color = 0.28; //red as soon as the last ball is gone
+                    }
                     transferFull = false;
                     full = false;
                 }
@@ -256,22 +224,15 @@ public class TeleTest extends LinearOpMode {
                     if (!full) {
                         gamepad1.rumble(100); //very short buzz, 4th ball is in
                     }
-                    full = true; //stays green until it shoots or cs2 loses the balls
+                    full = true; //stays full until it shoots or cs2 loses the balls
                 }
-                color = full || preloaded ? Light.green : transferFull ? Light.yellow : 0.28; //red
-            }
-            boolean blue = tooClose && color == Light.green; //has 4 balls but too close to shoot
-            double shown = blue ? 0.611 : color;
-            if (turret.getTagCount() > 0) {
-                tagTimer.reset();
-            }
-            if (tagTimer.seconds() > 3 && tagTimer.seconds() % 1 < 0.25) {
-                shown = 0.722; //purple blink once a second, only aiming with odometry
+                color = preloaded ? Light.green : ballColor(full, intake, transfer);
             }
             if (matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
-                shown = matchTimer.seconds() % 0.3 < 0.15 ? 1 : 0; //flashes white for 3 seconds, 15 seconds left
+                light.setColor(matchTimer.seconds() % 0.3 < 0.15 ? 1 : 0); //flashes white for 3 seconds, 15 seconds left
+            } else {
+                light.showBalls(color, turret.isLocked());
             }
-            light.setColor(shown);
 
             telemetry.addData("Target", flywheel.getShotVelocity());
             telemetry.addData("Actual", flywheel.returnVel());
@@ -280,13 +241,14 @@ public class TeleTest extends LinearOpMode {
             telemetry.addData("ramp", rampDown ? "down" : "up");
             telemetry.addData("gate open", gate.isOpen());
             telemetry.addData("transfer stopped", transfer.isStopped());
-            telemetry.addData("light", blue ? "blue" : color == Light.green ? "green" : color == Light.yellow ? "yellow" : "red");
+            telemetry.addData("light", color == Light.green ? "green" : color == Light.orange ? "orange" : "red");
             telemetry.addData("cs1 sees ball", intake.seesYellowFor(fullTime));
             telemetry.addData("cs1 hue", intake.getHue());
             telemetry.addData("cs2 hue", transfer.getHue());
             telemetry.addData("pose", "x %.1f  y %.1f  heading %.1f", pose.x(), pose.y(),
                     Math.toDegrees(pose.heading()));
             telemetry.addData("turret angle", turret.getAngle());
+            telemetry.addData("locked on", turret.isLocked());
             telemetry.addData("limelight", turret.getLimelightStatus());
             telemetry.addData("limelight nudge", turret.getTagTrim());
             telemetry.addData("tags seen", turret.getTagCount());
@@ -296,20 +258,17 @@ public class TeleTest extends LinearOpMode {
         }
     }
 
-    //same shooting spot as the last qual, on whichever side the robot is on, facing the hive
-    static Pose shootSpot(Pose pose) {
-        double x = pose.x() > Turret.sideLineX ? 54 : -54;
-        double y = 11 * Math.signum(Turret.goalY);
-        return new Pose(x, y, Math.atan2(Turret.goalY - y, Turret.getGoalX(pose) - x));
+    //light color for the balls inside, faster than full because it doesn't wait for the transfer to stop
+    static double ballColor(boolean full, Intake intake, Transfer transfer) {
+        if (!transfer.seesYellowFor(0.25)) { //0.25 seconds of yellow counts as 2 balls
+            return 0.28; //red
+        }
+        return full || intake.seesYellowFor(0.25) ? Light.green : Light.orange; //a ball just going by cs1 is quicker than 0.25
     }
 
-    //true once the robot is stopped within 2 inches and 4 degrees of the spot
-    static boolean isAt(Pose spot, Localizer localizer) {
-        Pose pose = localizer.pose();
-        Twist moving = localizer.twist();
-        double turned = Math.IEEEremainder(pose.heading() - spot.heading(), 2 * Math.PI);
-        return pose.distance(spot) < 2 && Math.abs(Math.toDegrees(turned)) < 4
-                && Math.hypot(moving.vx, moving.vy) < 3 && Math.abs(moving.omega) < 0.2;
+    //true once both sensors have seen nothing for a moment
+    static boolean isEmpty(Intake intake, Transfer transfer) {
+        return intake.emptyFor(0.3) && transfer.emptyFor(0.3);
     }
 
     //the closest corner to this pose, facing the closest of 0, 90, 180 or 270

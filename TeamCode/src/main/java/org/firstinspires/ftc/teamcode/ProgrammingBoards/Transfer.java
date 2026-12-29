@@ -28,6 +28,10 @@ public class Transfer {
     private final ElapsedTime readTimer = new ElapsedTime();
     private final ElapsedTime yellowTimer = new ElapsedTime();
     private boolean seesYellow = false;
+    private int ballsPassed = 0;
+    private boolean sawBall = false;
+    private final ElapsedTime ballTimer = new ElapsedTime(); //since a ball showed up
+    private final ElapsedTime lastBallTimer = new ElapsedTime(); //since yellow was last seen
     private double lastGain = -1;
 
     private final ElapsedTime runTimer = new ElapsedTime();
@@ -121,9 +125,32 @@ public class Transfer {
         return seesYellow && yellowTimer.seconds() >= 0.25 + 0.5; //0.25 seconds of yellow counts as 2 balls, then runs 0.5 longer
     }
 
+    //true when a ball has been seen for this many seconds, quick dropouts are ignored, doesn't stop anything
+    public boolean seesYellowFor(double seconds){
+        updateSensor();
+        return sawBall && !emptyFor(0.2) && ballTimer.seconds() >= seconds;
+    }
+
+    //true when no ball has been seen for this many seconds
+    public boolean emptyFor(double seconds){
+        updateSensor();
+        return lastBallTimer.seconds() >= seconds;
+    }
+
     public boolean seesYellow(){
         updateSensor();
         return seesYellow;
+    }
+
+    //balls that went past cs2 since the reset, call every loop while counting
+    //balls that touch with no gap between them count as one
+    public int getBallsPassed(){
+        updateSensor();
+        return ballsPassed;
+    }
+
+    public void resetBallsPassed(){
+        ballsPassed = 0;
     }
 
     private void updateSensor(){
@@ -144,7 +171,19 @@ public class Transfer {
         if (yellow && !seesYellow) {
             yellowTimer.reset();
         }
+        //ball just left
+        if (!yellow && seesYellow) {
+            ballsPassed++;
+        }
         seesYellow = yellow;
+        if (yellow) {
+            //new ball, not just a quick dropout
+            if (!sawBall || lastBallTimer.seconds() >= 0.2) {
+                ballTimer.reset();
+            }
+            sawBall = true;
+            lastBallTimer.reset();
+        }
     }
 
     //hue, saturation and brightness from the last reading, for tuning

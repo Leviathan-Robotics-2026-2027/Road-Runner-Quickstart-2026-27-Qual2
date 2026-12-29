@@ -61,6 +61,12 @@ public class Intake {
         return sawBall && lastBallTimer.seconds() <= maxGap && ballTimer.seconds() >= seconds;
     }
 
+    //true when no ball has been seen for this many seconds
+    public boolean emptyFor(double seconds){
+        updateSensor();
+        return lastBallTimer.seconds() >= seconds;
+    }
+
     public boolean seesYellow(){
         updateSensor();
         return seesYellow;

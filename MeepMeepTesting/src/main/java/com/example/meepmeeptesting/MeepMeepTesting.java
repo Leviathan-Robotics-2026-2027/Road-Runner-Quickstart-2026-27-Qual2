@@ -25,14 +25,15 @@ public class MeepMeepTesting {
         //just the first cross, shoot, then the first flower
         myBot.runAction(myBot.getDrive().actionBuilder(new Pose2d(63, -63, Math.toRadians(270)))
                 .setTangent(Math.toRadians(90)) //starts backwards out of the corner
-                .splineToConstantHeading(new Vector2d(40, -44), Math.toRadians(174.3)) //one spline, ends pointing right along the strafe
-                .strafeTo(new Vector2d(-60, -34)) //one straight strafe, no turning
+                .splineToConstantHeading(new Vector2d(45, -50), Math.toRadians(175)) //shapes the curve, no stop here
+                .splineToConstantHeading(new Vector2d(0, -37), Math.toRadians(172)) //starts going up here, second half is an s
+                .splineToSplineHeading(new Pose2d(-60, -34, Math.toRadians(180)), Math.toRadians(190)) //turns to 180 on the way
                 .waitSeconds(1) //shoots
-                //deep u into the flower, turns to 180 by the turning point
-                .setTangent(Math.toRadians(0)) //strafes away from the wall first, then turns
-                .splineToSplineHeading(new Pose2d(-55, -34, Math.toRadians(240)), Math.toRadians(0))
-                .splineToSplineHeading(new Pose2d(-47, -26, Math.toRadians(180)), Math.toRadians(90)) //turning point of the u, no stop here
-                .splineToConstantHeading(new Vector2d(-55, -18), Math.toRadians(180))
+                //deep u into the flower, faces 180 the whole time
+                .setTangent(Math.toRadians(0)) //backs straight out
+                .splineToConstantHeading(new Vector2d(-55, -34), Math.toRadians(0))
+                .splineToConstantHeading(new Vector2d(-47, -26), Math.toRadians(90)) //turning point of the u, no stop here
+                .splineToConstantHeading(new Vector2d(-53, -18), Math.toRadians(180))
                 .splineToConstantHeading(new Vector2d(-60, -18), Math.toRadians(180)) //straight into the flower
                 .waitSeconds(2) //shoots from the flower
                 .build());

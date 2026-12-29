@@ -1,7 +1,6 @@
 package org.firstinspires.ftc.teamcode.TeleOp;
 
 import com.acmerobotics.dashboard.FtcDashboard;
-import com.acmerobotics.dashboard.config.Config;
 import com.acmerobotics.dashboard.telemetry.MultipleTelemetry;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
@@ -19,14 +18,10 @@ import org.firstinspires.ftc.teamcode.ProgrammingBoards.Turret;
 //right bumper opens the gate, waits, then runs both and ignores the color sensors
 //gate is closed unless right bumper is held
 //square outtakes both at full speed
-//dpad up and down change both transfer speeds
+//dpad up and down change the flywheel speed by 5
 //turret isn't powered, turn it by hand to test the lower speed and p when facing back
-@Config
 @TeleOp(name = "FlywheelTest")
 public class FlywheelTest extends LinearOpMode {
-    //edit live in the dashboard config tab, flywheel pidf is under Flywheel
-    public static double transferStep = 0.05; //dpad up and down change both transfer speeds by this
-
     @Override
     public void runOpMode() throws InterruptedException {
 
@@ -41,31 +36,27 @@ public class FlywheelTest extends LinearOpMode {
         turret.resetAngle(); //turret must face robot forward at init
         VoltageSensor battery = hardwareMap.voltageSensor.iterator().next();
 
-        double startTransferSpeed = Transfer.transferSpeed;
-        double startShootSpeed = Transfer.shootSpeed;
-        double transferChange = 0;
         boolean lastDpadUp = false;
         boolean lastDpadDown = false;
+        double velocityChange = 0; //added to the flywheel speed, back to 0 every init
 
         ElapsedTime loopTimer = new ElapsedTime(); //loop timer
 
         waitForStart();
 
         while (!isStopRequested() && opModeIsActive()) {
-            //dpad up and down change both transfer speeds together, one step per press
-            boolean transferUp = gamepad1.dpad_up && !lastDpadUp;
-            boolean transferDown = gamepad1.dpad_down && !lastDpadDown;
+            //dpad up and down change the flywheel speed, one step per press
+            if (gamepad1.dpad_up && !lastDpadUp) {
+                velocityChange += 5;
+            }
+            if (gamepad1.dpad_down && !lastDpadDown) {
+                velocityChange -= 5;
+            }
             lastDpadUp = gamepad1.dpad_up;
             lastDpadDown = gamepad1.dpad_down;
-            if (transferUp || transferDown) {
-                transferChange += transferUp ? transferStep : -transferStep;
-                //counted from the starting speeds, so hitting 0 or 1 doesn't change the gap between them
-                Transfer.transferSpeed = Math.max(0, Math.min(1, startTransferSpeed + transferChange));
-                Transfer.shootSpeed = Math.max(0, Math.min(1, startShootSpeed + transferChange));
-            }
 
             flywheel.setFacingBack(turret.isFacingBack());
-            double testVelocity = flywheel.getShotVelocity(); //lower when the turret faces back
+            double testVelocity = flywheel.getShotVelocity() + velocityChange; //lower when the turret faces back
             double error = flywheel.returnVel() - testVelocity;
             double percentError = (((flywheel.returnVel() - testVelocity)/testVelocity) * 100);
 
@@ -108,6 +99,7 @@ public class FlywheelTest extends LinearOpMode {
 
             telemetry.addData("Target", testVelocity);
             telemetry.addData("Actual", flywheel.returnVel());
+            telemetry.addData("velocity change", velocityChange);
             telemetry.addData("turret angle", turret.getAngle());
             telemetry.addData("facing back", turret.isFacingBack());
             telemetry.addData("transfer speed", Transfer.transferSpeed);

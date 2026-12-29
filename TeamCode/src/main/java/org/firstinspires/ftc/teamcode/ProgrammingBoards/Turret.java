@@ -48,10 +48,7 @@ public class Turret {
     public static double cameraForward = 4; //inches ahead of the pivot, lens is 5 in from the front of an 18 in bot
     public static double cameraLeft = 0; //inches left of the pivot
 
-    public static double maxStaleness = 100; //ms, older results get ignored
-
-    //limelight nudging the odometry aim
-    public static double trimMax = 15; //most degrees it can add
+    public static double maxStaleness = 250; //ms, older results get ignored
 
     //startup sweep that finds the start location from the tags
     public static boolean findStart = false; //false skips the sweep and uses the fixed start
@@ -73,16 +70,22 @@ public class Turret {
     };
 
     public DcMotorEx turret;
-    private final ElapsedTime timer = new ElapsedTime();
-    private double lastError = 0;
     private double targetAngle = 0;
-    private double tagTrim = 0; //limelight fix for the odometry aim, only changes in updateTagTrim and aimWithLimelight
-    private double tagTrimGoal = 0; //what tagTrim is gliding to in aimWithLimelight
+    private double tagTrim = 0; //limelight fix for the odometry aim, only changes in aimWithLimelight
+    private double lockedTrim = 0; //tagTrim from the last time the limelight was sure
+    private Pose lockedPose = null; //where the robot was then
+    private final double[] recentOffs = new double[5]; //last pictures with a red tag
+    private int recentCount = 0;
+    private final ElapsedTime recentTimer = new ElapsedTime(); //since the last one of those
+    private final ElapsedTime lockTimer = new ElapsedTime(); //since the limelight was last sure
     private final ElapsedTime trimTimer = new ElapsedTime();
     private boolean smoothAim = false; //true after aimWithLimelight, softer power with damping
     private boolean onTarget = false; //only used for smoothAim
+    private double stuckPower = 0; //extra power that builds up while it's off target but not moving
+    private final ElapsedTime moveTimer = new ElapsedTime(); //since the last loop
     private double lastTrimTime = -1;
     private String limelightStatus = "";
+    private final ElapsedTime pipelineTimer = new ElapsedTime(); //since it last tried to switch the pipeline
     private double aimOffset = 0; //manual aim fix, counterclockwise is positive
     private Limelight3A limelight;
     private final ElapsedTime settleTimer = new ElapsedTime();
@@ -119,14 +122,11 @@ public class Turret {
     public void resetAngle() {
         turret.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         turret.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
-        lastError = 0;
     }
 
     //positive power = counterclockwise
     public void spinTurret(double pwr) {
         turret.setPower(pwr * -0.2); //manual stick speed
-        lastError = 0;
-        timer.reset();
     }
 
     //stops the turret and fights any leftover spin
@@ -138,8 +138,6 @@ public class Turret {
             power = Math.max(-cap, Math.min(cap, -brakeGain / 100 * rate));
         }
         turret.setPower(power);
-        lastError = 0;
-        timer.reset();
     }
 
     //turret speed in degrees per second, counterclockwise is positive
@@ -165,6 +163,12 @@ public class Turret {
     public boolean isFacingBack() {
         double degrees = Math.abs(turret.getCurrentPosition() * 360.0 / ticksPerRev) % 360;
         return Math.abs(degrees - 180) <= 35;
+    }
+
+    //true when the turret is within 35 degrees of straight left or right
+    public boolean isSideways() {
+        double degrees = Math.abs(turret.getCurrentPosition() * 360.0 / ticksPerRev) % 180;
+        return Math.abs(degrees - 90) < 35;
     }
 
     //turret angle at an earlier time in ms, from the saved history
@@ -237,12 +241,6 @@ public class Turret {
         return Math.hypot(getGoalX(pose) - pivotX, goalY - pivotY);
     }
 
-    //same but to where the turret aims while moving, so the flywheel speed matches the shot
-    public static double getShotDistance(Pose pose, Twist robotVel) {
-        double[] aim = aimPoint(pose, robotVel);
-        return Math.hypot(aim[0], aim[1]);
-    }
-
     //inches {x, y} on the field from the turret to where it should aim
     //the ball keeps the robot's speed, so while moving this is ahead of or behind the goal
     private static double[] aimPoint(Pose pose, Twist robotVel) {
@@ -279,7 +277,7 @@ public class Turret {
         }
 
         LLResult result = limelight.getLatestResult();
-        if (result == null || !result.isValid() || result.getStaleness() > maxStaleness) {
+        if (!hasTags(result)) {
             return null;
         }
 
@@ -428,7 +426,7 @@ public class Turret {
     //call every loop at the start, sweeps until it sees tags then returns the start pose, null until done
     public Pose findStartPose() {
         LLResult result = limelight.getLatestResult();
-        boolean fresh = result != null && result.isValid() && result.getStaleness() <= maxStaleness;
+        boolean fresh = hasTags(result);
         double[] solved = fresh ? solveStart(result) : null;
 
         if (!settling) {
@@ -578,8 +576,8 @@ public class Turret {
         return new double[] {robot[0], robot[1], heading, Math.sqrt(squaredError / points.size())};
     }
 
-    //call every loop to keep the turret pointed at the goal
-    public void aimAtGoal(Pose pose, Twist robotVel) {
+    //lead aims ahead or behind the goal to make up for the robot's speed
+    private void aimAtGoal(Pose pose, Twist robotVel, boolean lead) {
         //under the goal, just hold still
         if (inDeadzone(pose)) {
             brake();
@@ -594,7 +592,7 @@ public class Turret {
         double fieldVelX = robotVel.vx * cos - robotVel.vy * sin;
         double fieldVelY = robotVel.vx * sin + robotVel.vy * cos;
 
-        double[] aim = aimPoint(pose, robotVel);
+        double[] aim = aimPoint(pose, lead ? robotVel : Twist.zero());
         double dx = aim[0];
         double dy = aim[1];
         double distSq = dx * dx + dy * dy;
@@ -621,7 +619,7 @@ public class Turret {
             return false;
         }
         LLResult result = limelight.getLatestResult();
-        if (result == null || !result.isValid() || result.getStaleness() > maxStaleness) {
+        if (!hasTags(result)) {
             return false;
         }
         int side = pose.x() > sideLineX ? 1 : -1;
@@ -650,7 +648,7 @@ public class Turret {
     //1 for the right cell, -1 for the left cell, 0 if no tags are seen on this alliance's hive
     private int sideWithTags() {
         LLResult result = limelight == null ? null : limelight.getLatestResult();
-        if (result == null || !result.isValid() || result.getStaleness() > maxStaleness) {
+        if (!hasTags(result)) {
             return 0;
         }
         int left = 0;
@@ -682,7 +680,7 @@ public class Turret {
         tagAimTimer.reset();
 
         LLResult result = limelight.getLatestResult();
-        if (result == null || !result.isValid() || result.getStaleness() > maxStaleness) {
+        if (!hasTags(result)) {
             return false;
         }
 
@@ -707,8 +705,19 @@ public class Turret {
         if (!seesTag) {
             return false;
         }
+        if (Math.abs(targetAngle - currentAngle) < 3) {
+            lockTimer.reset();
+        }
         moveToTarget(currentAngle, 0);
         return true;
+    }
+
+    //degrees to the right from where the camera faces to the tag, along the floor
+    //the camera is tilted up, so this is more than the limelight's tx when the tag is off center
+    private static double turnToTag(double tx, double ty) {
+        double pitch = Math.toRadians(45); //degrees tilted up from level
+        return Math.toDegrees(Math.atan2(Math.tan(Math.toRadians(tx)),
+                Math.cos(pitch) - Math.tan(Math.toRadians(ty)) * Math.sin(pitch)));
     }
 
     //turret angle that points at the cell center using the tags in this picture, NaN if there are none
@@ -719,6 +728,7 @@ public class Turret {
         double angleThen = angleAt(captureTime);
 
         //only use the cell we're shooting at, so tags on the other cell don't pull the aim
+        //goalY is negative for red, so blue tags are never used
         double centerY = Math.signum(goalY) * 12.75; //center of all 4 tags, same as the center of the middle 2
         //camera direction on the field when the picture was taken
         double cameraAngle = heading
@@ -739,11 +749,12 @@ public class Turret {
             }
             double offset = tagPosition[1] - centerY;
             double tx = tag.getTargetXDegrees();
+            double turn = turnToTag(tx, tag.getTargetYDegrees());
             n++;
             sumOffset += offset;
-            sumTx += tx;
+            sumTx += turn;
             sumOffsetSq += offset * offset;
-            sumOffsetTx += offset * tx;
+            sumOffsetTx += offset * turn;
 
             //where this tag is from the camera, then slide along the hive to the cell center
             //works with just one tag in view
@@ -761,7 +772,7 @@ public class Turret {
             return Double.NaN;
         }
 
-        double centerTx = sumTx / n;
+        double centerTx = sumTx / n; //degrees the turret has to turn right
         double denominator = n * sumOffsetSq - sumOffset * sumOffset;
         if (n >= 2 && Math.abs(denominator) > 1e-6) {
             //2+ tags: line through them in the picture, read at the cell center, only uses the picture
@@ -776,79 +787,100 @@ public class Turret {
         return angleThen + cameraYaw - centerTx;
     }
 
-    //lets the limelight nudge the odometry aim a little, call every loop before aimAtGoal
-    //skipped while the robot or turret is moving fast, keeps the last nudge when no tags are seen
-    public void updateTagTrim(Pose pose, Twist robotVel) {
-        if (limelight == null) {
-            limelightStatus = "not found in the config";
-            return;
-        }
-        LLResult result = limelight.getLatestResult();
-        if (result == null || result.getStaleness() > maxStaleness) {
-            seesTag = false;
-            limelightStatus = "no pictures coming in";
-            return;
-        }
-        if (!result.isValid()) {
-            seesTag = false;
-            limelightStatus = "sees no tags";
-            return;
-        }
-        if (inDeadzone(pose)) {
-            limelightStatus = "off, under the goal";
-            return;
-        }
-        if (Math.hypot(robotVel.vx, robotVel.vy) > 20 //inches per second
-                || Math.abs(Math.toDegrees(robotVel.omega)) > 45 //degrees per second
-                || Math.abs(getRate()) > 60) { //degrees per second
-            limelightStatus = "paused, moving too fast";
-            return;
-        }
-        //only new pictures, some limelight versions don't send a time
-        double pictureTime = result.getTimestamp() != 0 ? result.getTimestamp() : result.getControlHubTimeStamp();
-        if (pictureTime == lastTrimTime) {
-            return;
-        }
-        lastTrimTime = pictureTime;
-
-        double tagAngle = angleFromTags(result, pose.x() > sideLineX ? 1 : -1, pose.heading(), true);
-        if (!seesTag) {
-            StringBuilder ids = new StringBuilder();
-            for (LLResultTypes.FiducialResult tag : result.getFiducialResults()) {
-                ids.append(" ").append(tag.getFiducialId());
-            }
-            limelightStatus = "wrong tags:" + ids;
-            return;
-        }
-
-        //where odometry alone would point
-        double cos = Math.cos(pose.heading());
-        double sin = Math.sin(pose.heading());
-        double dx = getGoalX(pose) - (pose.x() + turretOffsetX * cos - turretOffsetY * sin);
-        double dy = goalY - (pose.y() + turretOffsetX * sin + turretOffsetY * cos);
-        double off = tagAngle - Math.toDegrees(Math.atan2(dy, dx) - pose.heading());
-        off -= 360 * Math.round(off / 360);
-        if (Math.abs(off) > 40) { //too far off, probably a bad reading
-            limelightStatus = String.format("ignored, %.0f degrees off", off); //too far off to trust
-            return;
-        }
-        limelightStatus = String.format("fixing, %.1f degrees off", off);
-        off = Math.max(-trimMax, Math.min(trimMax, off));
-        tagTrim += 0.3 * (off - tagTrim); //moves a little each picture
-    }
-
-    //call every loop instead of updateTagTrim and aimAtGoal, the limelight decides where the turret points
-    //odometry fills in between pictures and when no tags are seen, glides to every change so it stays smooth
-    public void aimWithLimelight(Pose pose, Twist robotVel) {
+    //call every loop, keeps the turret on the hive the whole time so it's already aimed when the robot stops
+    //limelight decides the aim whenever it's sure, odometry only keeps it steady between pictures
+    //odometry aims when it's not sure or sees no tags
+    //only aims ahead for the robot's speed while shooting, or it would have to swing back after stopping
+    public void aimWithLimelight(Pose pose, Twist robotVel, boolean shooting) {
         smoothAim = true;
-        double off = tagError(pose, robotVel);
-        if (!Double.isNaN(off)) {
-            tagTrimGoal = off;
-        }
         double dt = Math.min(0.1, trimTimer.seconds());
         trimTimer.reset();
-        tagTrim += Math.min(1, 6 * dt) * (tagTrimGoal - tagTrim); //higher than 6 follows the tags faster but jumps more
-        aimAtGoal(pose, robotVel);
+        double off = tagError(pose, robotVel);
+        if (!Double.isNaN(off)) {
+            if (recentTimer.seconds() > 0.25) {
+                recentCount = 0; //tags were gone for a bit, starts over
+            }
+            if (recentCount > 0) { //keeps it from jumping between 180 and -180
+                off -= 360 * Math.round((off - recentOffs[(recentCount - 1) % recentOffs.length]) / 360);
+            }
+            recentTimer.reset();
+            recentOffs[recentCount % recentOffs.length] = off;
+            recentCount++;
+        }
+
+        boolean moving = Math.hypot(robotVel.vx, robotVel.vy) > 3 || Math.abs(Math.toDegrees(robotVel.omega)) > 10;
+        double average = sureAverage();
+        if (!Double.isNaN(average)) {
+            if (Math.abs(targetAngle - getAngle()) < 3) { //the turret also has to be pointing there
+                lockTimer.reset();
+            }
+            limelightStatus = String.format("%s with %d tags", moving ? "TRACKING" : "LOCKED", tagCount);
+            if (moving) {
+                tagTrim += Math.min(1, 12 * dt) * (average - tagTrim); //glides so it stays smooth, higher is faster
+            } else if (Math.abs(average - tagTrim) > 0.5) {
+                tagTrim = average; //jumps right to it, then ignores small changes so it can't shake
+            }
+            lockedTrim = tagTrim;
+            lockedPose = pose;
+        } else {
+            //odometry aims, pictures it's not sure about can't move the turret
+            //the last fix only fits near where it was made, so it fades out over the next 36 inches of driving
+            double keep = lockedPose == null ? 0 : Math.max(0, 1 - pose.distance(lockedPose) / 36);
+            tagTrim += Math.min(1, 6 * dt) * (lockedTrim * keep - tagTrim);
+        }
+        aimAtGoal(pose, robotVel, shooting);
+    }
+
+    //true while the limelight is locked on the tags and the turret is within 3 degrees, turns on right away
+    //only turns off after 0.5 seconds without a lock, so the light doesn't flicker
+    public boolean isLocked() {
+        return lockTimer.seconds() < 0.5;
+    }
+
+    //average of the pictures that agree, NaN when it's not sure
+    //sure means 3 of the last 5 pictures are within 1.5 degrees of the middle one, so 1 bad picture doesn't matter
+    //the first 2 pictures are enough if they agree within 1 degree and have 2 or more tags
+    private double sureAverage() {
+        if (recentCount < 2 || recentTimer.seconds() > 0.25) {
+            return Double.NaN;
+        }
+        double[] sorted = java.util.Arrays.copyOf(recentOffs, Math.min(recentCount, recentOffs.length));
+        java.util.Arrays.sort(sorted);
+        if (sorted.length == 2) {
+            return tagCount >= 2 && sorted[1] - sorted[0] < 1 ? (sorted[0] + sorted[1]) / 2.0 : Double.NaN;
+        }
+        double middle = sorted[sorted.length / 2];
+        double sum = 0;
+        int agree = 0;
+        for (double off : sorted) {
+            if (Math.abs(off - middle) <= 1.5) {
+                sum += off;
+                agree++;
+            }
+        }
+        return agree >= 3 ? sum / agree : Double.NaN;
+    }
+
+    //true if there's a recent picture with any tags in it
+    //reads the tag list itself, the limelight's own valid check can say no even with tags in the list
+    private boolean hasTags(LLResult result) {
+        return result != null && result.getStaleness() <= maxStaleness && !result.getFiducialResults().isEmpty();
+    }
+
+    //the reason there are no tags, for telemetry
+    private String whyNoTags(LLResult result) {
+        if (result == null || result.getStaleness() > maxStaleness) {
+            return "NOT CONNECTED, nothing from the limelight";
+        }
+        if (result.getPipelineIndex() != 0) {
+            //the switch at init gets missed if the limelight was still starting up, so it tries again every second
+            if (pipelineTimer.seconds() > 1) {
+                pipelineTimer.reset();
+                new Thread(() -> limelight.pipelineSwitch(0)).start(); //in the background so it can't slow the robot down
+            }
+            return "WRONG PIPELINE " + result.getPipelineIndex() + ", switching to 0";
+        }
+        return "connected, but the camera sees no tags";
     }
 
     //degrees from where odometry points to where the tags are, NaN if there's no new picture to use
@@ -858,17 +890,17 @@ public class Turret {
             return Double.NaN;
         }
         LLResult result = limelight.getLatestResult();
-        if (result == null || !result.isValid() || result.getStaleness() > maxStaleness) {
+        if (!hasTags(result)) {
             seesTag = false;
-            limelightStatus = "sees no tags, using odometry";
+            limelightStatus = whyNoTags(result) + ", using odometry";
             return Double.NaN;
         }
         if (inDeadzone(pose)) {
             limelightStatus = "off, under the goal";
             return Double.NaN;
         }
-        if (Math.abs(getRate()) > 150) { //degrees per second, picture is too blurry
-            limelightStatus = "waiting, turret is moving fast";
+        if (Math.abs(getRate() + Math.toDegrees(robotVel.omega)) > 100) { //degrees per second the camera really turns, too blurry
+            limelightStatus = "waiting, camera is moving fast";
             return Double.NaN;
         }
         double pictureTime = result.getTimestamp() != 0 ? result.getTimestamp() : result.getControlHubTimeStamp();
@@ -886,25 +918,31 @@ public class Turret {
         double y = pose.y() + turretOffsetX * sin + turretOffsetY * cos - (robotVel.vx * sin + robotVel.vy * cos) * age;
         double heading = pose.heading() - robotVel.omega * age;
 
-        double tagAngle = angleFromTags(result, pose.x() > sideLineX ? 1 : -1, heading, true);
+        int side = pose.x() > sideLineX ? 1 : -1;
+        double tagAngle = angleFromTags(result, side, heading, true);
         if (!seesTag) {
-            limelightStatus = "sees other tags, using odometry";
+            //only sees the red tags on the other side, so odometry has the wrong side
+            tagAngle = angleFromTags(result, -side, heading, true);
+        }
+        if (!seesTag) {
+            limelightStatus = "sees no red tags, using odometry";
             return Double.NaN;
         }
         double off = tagAngle - Math.toDegrees(Math.atan2(goalY - y, getGoalX(pose) - x) - heading);
         off -= 360 * Math.round(off / 360);
-        if (Math.abs(off) > 90) { //can't be right
+        if (tagCount == 1 && Math.abs(off) > 40) { //1 tag needs a good heading, so this can't be right
             limelightStatus = String.format("ignored, %.0f degrees off", off);
             return Double.NaN;
         }
-        limelightStatus = String.format("aiming, odometry is %.1f degrees off", off);
+        limelightStatus = String.format("not sure yet, sees %d tags, %.1f degrees off", tagCount, off);
         return off;
     }
 
     //forgets the limelight's fix, for when the robot's location gets reset
     public void resetTagTrim() {
         tagTrim = 0;
-        tagTrimGoal = 0;
+        lockedTrim = 0;
+        recentCount = 0;
     }
 
     //what the limelight is doing, for telemetry
@@ -930,22 +968,30 @@ public class Turret {
     }
 
     private void moveToTarget(double currentAngle, double turretRate) {
-        double dt = timer.seconds();
-        timer.reset();
         double error = targetAngle - currentAngle;
-        double derivative = (dt > 0 && dt < 0.1) ? (error - lastError) / dt : 0;
-        lastError = error;
 
-        double power = 0.0 / 1000 * turretRate + 0.0 / 1000 * derivative; //kV and kD, both 0 for now
+        double power = 0;
+        boolean tracking = smoothAim && Math.abs(turretRate) > 10; //the robot is moving, so it has to keep turning
         double close = 2; //degrees, close enough to stop
         if (smoothAim) {
-            //stops within 1 degree, then waits until it's 2.5 off to move again, so it doesn't twitch
-            close = onTarget ? 2.5 : 1;
-            onTarget = Math.abs(error) <= close;
+            //stops within 0.6 degrees, then waits until it's 1.2 off to move again, so it doesn't twitch
+            close = onTarget ? 1.2 : 0.6;
+            onTarget = !tracking && Math.abs(error) <= close;
         }
+        //slightly off but not moving, adds power until it does, 20 percent more each second and at most 10
+        double dt = Math.min(0.05, moveTimer.seconds());
+        moveTimer.reset();
+        boolean stuck = smoothAim && !onTarget && !tracking && Math.abs(getRate()) < 5;
+        stuckPower = stuck ? Math.min(0.1, stuckPower + 0.2 * dt) : 0;
         if (smoothAim && !onTarget) {
-            //1.8 is kP, 1 is kD and slows it down before it gets there, 3 is kS
-            power += 1.8 / 100 * error + 1.0 / 1000 * (turretRate - getRate()) + 3.0 / 100 * Math.signum(error);
+            //1.8 is kP, 1 is kD and slows it down before it gets there
+            power += 1.8 / 100 * error + 1.0 / 1000 * (turretRate - getRate());
+            if (tracking) {
+                power += 0.9 / 1000 * turretRate; //kV, turns along with the robot instead of falling behind
+            }
+            //3 is kS to overcome friction, fades out near the target so it doesn't jerk
+            power += 3.0 / 100 * Math.max(-1, Math.min(1, error + (tracking ? turretRate / 20 : 0)));
+            power += stuckPower * Math.signum(error);
         } else if (Math.abs(error) > close) {
             power += 2.0 / 100 * error + 3.0 / 100 * Math.signum(error); //2 is kP, 3 is kS to overcome friction
         } else {
