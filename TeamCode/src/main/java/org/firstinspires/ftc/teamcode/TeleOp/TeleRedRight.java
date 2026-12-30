@@ -36,7 +36,6 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 @TeleOp(name = "TeleRedRight")
 public class TeleRedRight extends LinearOpMode {
     //TeleTestDualController changes these
-    protected boolean useScaling = true; //false uses shotVelocity from everywhere
     protected boolean useAutonEnd = true; //false always starts in the corner
     protected Pose corner = new Pose(63, -63, Math.PI); //red right corner, robot faces 180
 
@@ -101,6 +100,7 @@ public class TeleRedRight extends LinearOpMode {
             if (reset && !lastReset) {
                 localizer.setPose(TeleTest.cornerPose(localizer.pose()));
                 turret.resetTagTrim();
+                light.flashBlue();
                 gamepad1.rumble(500); //so everyone knows the reset happened
                 gamepad2.rumble(500);
             }
@@ -146,7 +146,7 @@ public class TeleRedRight extends LinearOpMode {
                 ramp.raise();
             }
 
-            //flywheel runs the whole time, faster and more p from far
+            //flywheel runs the whole time, faster from far
             if (gamepad2.dpad_up && !lastDpadUp) {
                 velocityAdjust += 5;
             }
@@ -155,7 +155,7 @@ public class TeleRedRight extends LinearOpMode {
             }
             lastDpadUp = gamepad2.dpad_up;
             lastDpadDown = gamepad2.dpad_down;
-            if (useScaling) {
+            if (TeleTest.useScaling) { //same switch as TeleTest
                 flywheel.setDistance(Turret.getDistanceToGoal(pose));
                 flywheel.setFacingBack(turret.isFacingBack()); //lower speed and p when facing back
                 flywheel.setSideways(turret.isSideways()); //slightly lower when sideways
@@ -230,7 +230,7 @@ public class TeleRedRight extends LinearOpMode {
                 color = TeleTest.ballColor(full, intake, transfer);
             }
 
-            //red with no balls, orange with 2, green with 4, orange and green flash while it's locked on
+            //red with no balls, orange with 2, green with 4, orange and green flash while it's locked on, blue flashes on a corner reset
             if (matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
                 light.setColor(matchTimer.seconds() % 0.3 < 0.15 ? 1 : 0); //flashes white for 3 seconds, 15 seconds left
             } else {

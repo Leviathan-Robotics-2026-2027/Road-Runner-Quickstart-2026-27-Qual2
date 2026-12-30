@@ -19,7 +19,6 @@ import org.firstinspires.ftc.teamcode.ProgrammingBoards.Intake;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Ramp;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Transfer;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Turret;
-import org.firstinspires.ftc.teamcode.TeleOp.TeleTest;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 //movements from meep meep, every movement is its own path so things can go between them
@@ -34,7 +33,7 @@ public class AutoRedRight extends LinearOpMode {
     public static double flowerAimLeft = 3; //same but for the first flower shot
     public static double stuckSpeed = 4; //inches per second, slower than this in the corner or flower means it's stuck
 
-    public static double leaveTime = 25; //seconds into auton, leaves a pickup without 4 balls after this so it can still shoot
+    public static double leaveTime = 24.5; //seconds into auton, leaves the last pickup without 4 balls after this so it can still shoot
 
     private Follower follower;
     private Flywheel flywheel;
@@ -64,7 +63,7 @@ public class AutoRedRight extends LinearOpMode {
         Pose startPose = pose(63, -48, 270); //same as meep meep
         Pose corner = pose(63, -65, 270); //pushes into the wall
         Pose crossCurve = pose(45, -50, 270); //shapes the curve, no stop here
-        Pose middle = pose(0, -37, 270);
+        Pose crossTurned = pose(20, -39, 180); //done turning here, drives forward the rest of the way because that's faster than sideways
         Pose farSpot = pose(-60, -34, 180);
         Pose uStart = pose(-55, -34, 180);
         Pose uTurn = pose(-47, -26, 180); //turning point of the u
@@ -77,7 +76,7 @@ public class AutoRedRight extends LinearOpMode {
         Pose secondFlowerIn = pose(23, -49, 270); //corner ends here, straight into the second flower after
         Pose secondFlowerSpot = pose(23, -54.5, 270); //stops about 1 inch before this
         Pose finalShootSpot = pose(54, -36, 180);
-        Pose preloadPickup = pose(-66, -66, 180); //4 balls here
+        Pose preloadPickup = pose(-69, -66, 180); //4 balls here, past the wall so it pushes into it
         Pose parkSpot = pose(-24, -62, 180);
 
         intakeBoard = new Intake(hardwareMap);
@@ -87,6 +86,7 @@ public class AutoRedRight extends LinearOpMode {
         ramp.raise(); //goes up at init, the servo holds it there
         flywheel = new Flywheel(hardwareMap);
         turret = new Turret(hardwareMap);
+        turret.usePivotAtCenter(); //same angles the shots were tuned with
         turret.resetAngle(); //turret must face robot forward at init
         battery = hardwareMap.voltageSensor.iterator().next();
         follower = Constants.create(hardwareMap);
@@ -95,15 +95,11 @@ public class AutoRedRight extends LinearOpMode {
         Path cornerPickup = line(startPose, corner)
                 .with(Constants.foresightConfig.maxPathSpeed.at(0.4)); //slow into the corner
 
-        //crosses to the other side in one move, second half is an s that goes up early to miss the robot in the corner
+        //crosses to the other side in one move, turns to 180 right after the corner
         Path firstCross = Paths.path(
                 spline(corner, 90, crossCurve, 175), //starts backwards
-                spline(crossCurve, 175, middle, 172),
-                spline(middle, 172, farSpot, 190).heading((curve, s) -> {
-                    //waits until about x = -15 to turn to 180, faster because it turns while slowing down
-                    double turned = Math.max(0, (s - 0.25) / 0.75);
-                    return middle.heading() - Math.PI / 2 * turned * turned * (3 - 2 * turned);
-                }));
+                smoothSpline(crossCurve, 175, crossTurned, 175, 0, 0),
+                spline(crossTurned, 175, farSpot, 185));
 
         //deep u into the first flower, faces 180 the whole time
         Path toFirstFlower = Paths.path(
@@ -138,8 +134,6 @@ public class AutoRedRight extends LinearOpMode {
                         .with(Constants.foresightConfig.maxPathSpeed.at(1.0)));
         Path park = line(finalShootSpot, parkSpot);
         Path toPreloadPickup = line(finalShootSpot, preloadPickup);
-        Path backToShoot = line(pose(-63, -63, 180), finalShootSpot) //starts where the walls stop it
-                .with(Constants.foresightConfig.maxPathSpeed.at(1.0)); //full speed
 
         //turret turns to the first shot during init, so it's already aimed at start
         turret.addAimOffset(firstAimLeft);
@@ -152,7 +146,7 @@ public class AutoRedRight extends LinearOpMode {
 
         //flywheel and turret run the whole time from here, see updateBoards
         //shoots as soon as the flywheel is up to speed
-        shotChange = 10; //a little faster for the first shot
+        shotChange = 25; //a little faster for the first shot
         waitForFlywheel();
         shoot();
         turret.addAimOffset(crossAimLeft - firstAimLeft); //already set for the shot after the cross, so it doesn't turn late
@@ -166,14 +160,15 @@ public class AutoRedRight extends LinearOpMode {
         waitFor(2.1 - cornerTimer.seconds()); //2.1 seconds for both pushes, waits here if it's done early
 
         //intake turns off a little into the cross
-        drive(firstCross, seconds -> {
+        driveNoStop(firstCross, maxMoveTime, seconds -> {
             if (seconds >= 1.5) {
                 intaking = false;
             }
         });
+        follower.hold(farSpot, true); //fixes its spot while the gate opens
         intaking = false;
         shoot();
-        exactVelocity = 1400; //first flower shot
+        exactVelocity = 1397.5; //first flower shot
         flywheel.setPChange(-5);
         turret.addAimOffset(flowerAimLeft - crossAimLeft); //switches to the flower aim
 
@@ -217,7 +212,7 @@ public class AutoRedRight extends LinearOpMode {
         ramp.drop();
         intaking = true;
         follower.stop(); //brakes, so it doesn't push on the flower
-        waitForFull(30); //only leaves with 4 balls, or at leaveTime
+        waitForFull(1); //leaves with 4 balls, or after 1 second
 
         //ramp goes up partway through the move, intake still on
         driveNoStop(finalShoot, flowerMaxTime, seconds -> {
@@ -227,11 +222,11 @@ public class AutoRedRight extends LinearOpMode {
         });
         follower.stop(); //brakes where it is, doesn't go back to fix its spot
         ramp.raise(); //in case the move ended early
-        shoot(1.25); //everything is off after
+        shoot(); //everything is off after
 
-        //picks up the last 4 balls, intake turns on about 0.5 seconds before it gets there
+        //picks up the last 4 balls, intake turns on about 1 second before it gets there
         driveNoStop(toPreloadPickup, maxMoveTime, seconds -> {
-            if (seconds > 0.5 && follower.remainingDistance() <= 29) { //inches left
+            if (seconds > 0.5 && follower.remainingDistance() <= 55) { //inches left
                 intaking = true;
             }
         });
@@ -245,9 +240,13 @@ public class AutoRedRight extends LinearOpMode {
         } while (opModeIsActive() && !full && autoTimer.seconds() < leaveTime);
 
         //back to the same shooting spot, intake still on
-        driveNoStop(backToShoot, maxMoveTime);
+        //starts from where it really is, and tries again if it gets stuck, so it never shoots from the left
+        do {
+            driveNoStop(line(follower.pose(), finalShootSpot)
+                    .with(Constants.foresightConfig.maxPathSpeed.at(1.0)), maxMoveTime);
+        } while (opModeIsActive() && follower.pose().distance(finalShootSpot) > 12);
         follower.stop(); //brakes where it is, doesn't go back to fix its spot
-        shoot(1.75); //everything is off after
+        shoot(1.5); //everything is off after
 
         drive(park);
 
@@ -308,10 +307,6 @@ public class AutoRedRight extends LinearOpMode {
 
     private void drive(Path path, double maxTime) {
         drive(path, maxTime, seconds -> {});
-    }
-
-    private void drive(Path path, During during) {
-        drive(path, maxMoveTime, during);
     }
 
     //follows the path until it's done, keeps everything else updated the whole time
@@ -376,18 +371,18 @@ public class AutoRedRight extends LinearOpMode {
         driveNoStop(line(from, behind(from, distance + 6)), 1, 6, seconds -> {});
     }
 
-    //backs straight out this many inches and drives in again at full power, ends early once it has 4 balls
+    //backs straight out this many inches and drives in again at full power, ends early once it has 4 balls or it's leaveTime
     //no path here, a path pushes into the side wall and can get stuck on it
     private void doubleTake(double distance) {
         Pose start = follower.pose();
         ElapsedTime timer = new ElapsedTime();
-        while (opModeIsActive() && !full && timer.seconds() < 0.7 && follower.pose().distance(start) < distance) {
+        while (opModeIsActive() && !full && autoTimer.seconds() < leaveTime && timer.seconds() < 0.7 && follower.pose().distance(start) < distance) {
             follower.manual(-1, 0, 0);
             update();
         }
         timer.reset();
         //done once it's stopped by the wall, or after 1 second
-        while (opModeIsActive() && !full && timer.seconds() < 1 && (timer.seconds() < 0.4 || follower.twist().vx > stuckSpeed)) {
+        while (opModeIsActive() && !full && autoTimer.seconds() < leaveTime && timer.seconds() < 1 && (timer.seconds() < 0.4 || follower.twist().vx > stuckSpeed)) {
             follower.manual(1, 0, 0);
             update();
         }
@@ -437,14 +432,14 @@ public class AutoRedRight extends LinearOpMode {
         shooting = false;
     }
 
-    //shoots until cs2 has seen 4 balls go by, at least 2.5 seconds and at most 5
+    //shoots until cs2 has seen 4 balls go by, at least 2.5 seconds and at most 3
     private void shootFour() {
         intaking = false;
         shooting = true;
         transferBoard.resetBallsPassed();
         ElapsedTime timer = new ElapsedTime();
         int balls = 0;
-        while (opModeIsActive() && timer.seconds() < 5 && (timer.seconds() < 2.5 || balls < 4)) {
+        while (opModeIsActive() && timer.seconds() < 3 && (timer.seconds() < 2.5 || balls < 4)) {
             update();
             balls = transferBoard.getBallsPassed();
             telemetry.addData("first flower balls shot", balls);
@@ -462,7 +457,7 @@ public class AutoRedRight extends LinearOpMode {
         }
     }
 
-    //same as the green light in teleop, cs2 has to be full first, then cs1 has to see a ball
+    //like teleop, cs2 has to be full first, then cs1 has to see a ball
     private void checkFull() {
         if (transferBoard.isStopped()) {
             transferFull = true;
@@ -474,7 +469,7 @@ public class AutoRedRight extends LinearOpMode {
         if (!transferFull) {
             fullTimer.reset();
         }
-        if (transferFull && fullTimer.seconds() >= TeleTest.fullTime && intakeBoard.seesYellowFor(TeleTest.fullTime)) {
+        if (transferFull && fullTimer.seconds() >= 0.3 && intakeBoard.seesYellowFor(0.3)) { //shorter than teleop so it leaves sooner
             full = true;
         }
     }

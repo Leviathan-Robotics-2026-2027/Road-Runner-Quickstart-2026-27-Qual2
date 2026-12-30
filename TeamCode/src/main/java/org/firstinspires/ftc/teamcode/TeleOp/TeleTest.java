@@ -32,14 +32,14 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 //flywheel runs the whole time
 //limelight aims the turret whenever it is sure, odometry fills in when it sees no tags
 //turret only aims ahead for the robot speed while shooting
-//useScaling makes flywheel speed and p go up with distance, down a little when the turret faces back
+//useScaling makes flywheel speed go up with distance, speed and p go down a little when the turret faces back
 //light is red with no balls, orange with 2, green with 4
-//orange and green flash while the limelight and turret are locked on, white flashes with 15 seconds left
+//orange and green flash while the limelight and turret are locked on, white flashes with 15 seconds left, blue flashes on a corner reset
 //short buzz when the 4th ball is in
 @Config
 @TeleOp(name = "TeleTest")
 public class TeleTest extends LinearOpMode {
-    public static boolean useScaling = false; //false always uses the same speed and p, set before init
+    public static boolean useScaling = true; //false always uses the same speed and p, set before init
 
     public static boolean closeCheck = false; //off for now, true turns on backing up when it's too close to shoot
 
@@ -86,6 +86,7 @@ public class TeleTest extends LinearOpMode {
             if (gamepad1.square && !lastSquare) {
                 localizer.setPose(cornerPose(localizer.pose())); //closest corner to where odometry thinks it is
                 turret.resetTagTrim();
+                light.flashBlue();
             }
             lastSquare = gamepad1.square;
 
@@ -169,7 +170,7 @@ public class TeleTest extends LinearOpMode {
                 turret.aimWithLimelight(pose, moving, shooting);
             }
             if (useScaling) {
-                //faster and more p from far
+                //faster from far
                 flywheel.setDistance(Turret.getDistanceToGoal(pose));
                 flywheel.setFacingBack(turret.isFacingBack()); //lower speed and p when facing back
                 flywheel.setSideways(turret.isSideways()); //slightly lower when sideways

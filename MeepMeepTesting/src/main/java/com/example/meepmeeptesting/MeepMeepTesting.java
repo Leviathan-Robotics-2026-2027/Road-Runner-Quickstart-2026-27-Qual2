@@ -26,8 +26,8 @@ public class MeepMeepTesting {
         myBot.runAction(myBot.getDrive().actionBuilder(new Pose2d(63, -63, Math.toRadians(270)))
                 .setTangent(Math.toRadians(90)) //starts backwards out of the corner
                 .splineToConstantHeading(new Vector2d(45, -50), Math.toRadians(175)) //shapes the curve, no stop here
-                .splineToConstantHeading(new Vector2d(0, -37), Math.toRadians(172)) //starts going up here, second half is an s
-                .splineToSplineHeading(new Pose2d(-60, -34, Math.toRadians(180)), Math.toRadians(190)) //turns to 180 on the way
+                .splineToSplineHeading(new Pose2d(20, -39, Math.toRadians(180)), Math.toRadians(175)) //done turning here
+                .splineToConstantHeading(new Vector2d(-60, -34), Math.toRadians(185)) //drives forward
                 .waitSeconds(1) //shoots
                 //deep u into the flower, faces 180 the whole time
                 .setTangent(Math.toRadians(0)) //backs straight out

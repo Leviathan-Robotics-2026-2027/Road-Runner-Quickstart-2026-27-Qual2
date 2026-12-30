@@ -24,7 +24,7 @@ public class Turret {
     public static double sideLineX = 0;
 
     //turret pivot from robot center in inches, +x is robot forward, +y is robot left
-    public static double turretOffsetX = 0;
+    public static double turretOffsetX = -3; //turret is 3 inches behind the center
     public static double turretOffsetY = 0;
 
     //turret can't go past these, in degrees from robot forward (counterclockwise is positive)
@@ -86,6 +86,7 @@ public class Turret {
     private double lastTrimTime = -1;
     private String limelightStatus = "";
     private final ElapsedTime pipelineTimer = new ElapsedTime(); //since it last tried to switch the pipeline
+    private boolean pivotAtCenter = false; //true ignores turretOffsetX
     private double aimOffset = 0; //manual aim fix, counterclockwise is positive
     private Limelight3A limelight;
     private final ElapsedTime settleTimer = new ElapsedTime();
@@ -233,21 +234,27 @@ public class Turret {
         return x >= -16 && x <= 16 && y >= -13 && y <= 13; //under the goal, in field inches
     }
 
-    //straight line distance from the turret to the goal in inches
+    //straight line distance from the robot center to the goal in inches, same as the tested flywheel speeds use
     public static double getDistanceToGoal(Pose pose) {
-        double heading = pose.heading();
-        double pivotX = pose.x() + turretOffsetX * Math.cos(heading) - turretOffsetY * Math.sin(heading);
-        double pivotY = pose.y() + turretOffsetX * Math.sin(heading) + turretOffsetY * Math.cos(heading);
-        return Math.hypot(getGoalX(pose) - pivotX, goalY - pivotY);
+        return Math.hypot(getGoalX(pose) - pose.x(), goalY - pose.y());
+    }
+
+    //aims like the turret is at the robot center, the auton angles were tuned that way
+    public void usePivotAtCenter() {
+        pivotAtCenter = true;
+    }
+
+    private double offsetX() {
+        return pivotAtCenter ? 0 : turretOffsetX;
     }
 
     //inches {x, y} on the field from the turret to where it should aim
     //the ball keeps the robot's speed, so while moving this is ahead of or behind the goal
-    private static double[] aimPoint(Pose pose, Twist robotVel) {
+    private double[] aimPoint(Pose pose, Twist robotVel) {
         double cos = Math.cos(pose.heading());
         double sin = Math.sin(pose.heading());
-        double dx = getGoalX(pose) - (pose.x() + turretOffsetX * cos - turretOffsetY * sin);
-        double dy = goalY - (pose.y() + turretOffsetX * sin + turretOffsetY * cos);
+        double dx = getGoalX(pose) - (pose.x() + offsetX() * cos - turretOffsetY * sin);
+        double dy = goalY - (pose.y() + offsetX() * sin + turretOffsetY * cos);
         if (!shootOnMove) {
             return new double[] {dx, dy};
         }
@@ -391,8 +398,8 @@ public class Turret {
         double robotX = cameraX - cameraForward * Math.cos(mountAngle) + cameraLeft * Math.sin(mountAngle);
         double robotY = cameraY - cameraForward * Math.sin(mountAngle) - cameraLeft * Math.cos(mountAngle);
         if (cameraOnTurret) {
-            robotX -= turretOffsetX * Math.cos(heading) - turretOffsetY * Math.sin(heading);
-            robotY -= turretOffsetX * Math.sin(heading) + turretOffsetY * Math.cos(heading);
+            robotX -= offsetX() * Math.cos(heading) - turretOffsetY * Math.sin(heading);
+            robotY -= offsetX() * Math.sin(heading) + turretOffsetY * Math.cos(heading);
         }
 
         //off the field means a bad reading
@@ -914,8 +921,8 @@ public class Turret {
                 + result.getTargetingLatency() + result.getParseLatency()) / 1000;
         double cos = Math.cos(pose.heading());
         double sin = Math.sin(pose.heading());
-        double x = pose.x() + turretOffsetX * cos - turretOffsetY * sin - (robotVel.vx * cos - robotVel.vy * sin) * age;
-        double y = pose.y() + turretOffsetX * sin + turretOffsetY * cos - (robotVel.vx * sin + robotVel.vy * cos) * age;
+        double x = pose.x() + offsetX() * cos - turretOffsetY * sin - (robotVel.vx * cos - robotVel.vy * sin) * age;
+        double y = pose.y() + offsetX() * sin + turretOffsetY * cos - (robotVel.vx * sin + robotVel.vy * cos) * age;
         double heading = pose.heading() - robotVel.omega * age;
 
         int side = pose.x() > sideLineX ? 1 : -1;

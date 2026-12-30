@@ -8,7 +8,6 @@ import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
 public class TeleTestDualController extends TeleRedRight {
     public TeleTestDualController() {
         useAutonEnd = false;
-        useScaling = TeleTest.useScaling; //same switch as TeleTest
         corner = new Pose(-63, -63, 0); //red left corner, robot faces 0
     }
 }

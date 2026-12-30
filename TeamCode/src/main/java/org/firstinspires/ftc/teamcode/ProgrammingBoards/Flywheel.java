@@ -12,11 +12,11 @@ public class Flywheel {
     //edit these live in the dashboard config tab
     //kP and the hardcoded kV and kD are divided by 10000 in the math so they stay whole-ish numbers
     public static double shotVelocity = 1430; //flywheel speed every auton and teleop uses, ticks per second
-    public static double kP = 45; //push back against speed error
+    public static double kP = 50; //push back against speed error
     //distance scaling, only on when setDistance is called
-    //shotVelocity and kP are for closeDistance, 1540 and 100 are for 67.2 inches (robot at -62, -62), in between is a curve that starts flat
-    //closer than closeDistance the speed goes down to 1410
-    public static double closeDistance = 40; //inches to the goal, robot at -56, -13
+    //tested {inches from the robot center to the goal, speed}, closest first, straight lines in between
+    //speeds are for shotVelocity 1430, changing shotVelocity moves all of them
+    private static final double[][] testedSpeeds = {{31, 1410}, {39, 1420}, {47, 1430}, {50.3, 1450}, {53.7, 1460}, {59.2, 1510}};
 
     public static boolean batteryScaling = true; //true scales the feedforward to the battery voltage
 
@@ -30,8 +30,7 @@ public class Flywheel {
     private double pChange = 0; //added to kP right now
     private boolean sideways = false;
     private boolean scaling = false; //true once setDistance is called, autons never call it
-    private double farAmount = 0; //0 is close, 1 is far
-    private double nearAmount = 0; //0 is closeDistance or farther, 1 is 10 inches closer than that
+    private double distance = 47; //inches from the robot center to the goal
     private double smoothVoltage = -1; //battery voltage with the quick dips smoothed out
 
     public Flywheel(HardwareMap hardwareMap){
@@ -57,27 +56,39 @@ public class Flywheel {
         this.sideways = sideways;
     }
 
-    //inches to the goal, call every loop to scale the speed and p, stays at close if this is never called
+    //inches from the robot center to the goal, call every loop to scale the speed, uses shotVelocity if this is never called
     public void setDistance(double inches){
-        double amount = Math.max(0, Math.min(1, (inches - closeDistance) / (67.2 - closeDistance))); //67.2 is the far distance
-        farAmount = (Math.exp(6 * amount) - 1) / (Math.exp(6) - 1); //stays flat, then goes up fast near the end, higher than 6 is more sudden
-        nearAmount = Math.max(0, Math.min(1, (closeDistance - inches) / 10));
+        distance = inches;
         scaling = true;
+    }
+
+    //speed for this distance from the tested points
+    private static double speedAt(double inches){
+        double[] last = testedSpeeds[0];
+        if (inches <= last[0]) {
+            return last[1]; //closer than tested, stays at the closest speed
+        }
+        for (double[] point : testedSpeeds) {
+            if (inches <= point[0]) {
+                return last[1] + (inches - last[0]) / (point[0] - last[0]) * (point[1] - last[1]);
+            }
+            last = point;
+        }
+        return last[1] + 6 * (inches - last[0]); //farther than tested, a guess of 6 more per inch
     }
 
     //shotVelocity, higher when far, lower when the turret faces back
     public double getShotVelocity(){
-        double velocity = shotVelocity + farAmount * (1540 - shotVelocity); //1540 is the far velocity
-        velocity -= nearAmount * 20; //1410 when really close
+        double velocity = scaling ? speedAt(distance) + shotVelocity - 1430 : shotVelocity;
         if (facingBack) {
             return velocity - (scaling ? 20 : 10); //autons were tuned with 10
         }
         return scaling && sideways ? velocity - 5 : velocity;
     }
 
-    //kP, higher when far, lower when the turret faces back
+    //kP, lower when the turret faces back
     public double getShotP(){
-        double p = kP + pChange + farAmount * (100 - kP); //100 is the far p
+        double p = kP + pChange;
         if (facingBack) {
             return p - 10;
         }
