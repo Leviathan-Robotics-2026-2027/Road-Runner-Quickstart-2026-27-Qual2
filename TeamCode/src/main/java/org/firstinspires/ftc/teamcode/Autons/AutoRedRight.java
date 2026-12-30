@@ -77,7 +77,7 @@ public class AutoRedRight extends LinearOpMode {
         Pose secondFlowerSpot = pose(23, -54.5, 270); //stops about 1 inch before this
         Pose finalShootSpot = pose(54, -36, 180);
         Pose preloadPickup = pose(-69, -66, 180); //4 balls here, past the wall so it pushes into it
-        Pose parkSpot = pose(-24, -62, 180);
+        Pose parkSpot = pose(-18, -62, 180);
 
         intakeBoard = new Intake(hardwareMap);
         transferBoard = new Transfer(hardwareMap);
@@ -212,7 +212,7 @@ public class AutoRedRight extends LinearOpMode {
         ramp.drop();
         intaking = true;
         follower.stop(); //brakes, so it doesn't push on the flower
-        waitForFull(1); //leaves with 4 balls, or after 1 second
+        waitForFull(0.5); //leaves with 4 balls, or after 0.5 seconds
 
         //ramp goes up partway through the move, intake still on
         driveNoStop(finalShoot, flowerMaxTime, seconds -> {
@@ -251,13 +251,17 @@ public class AutoRedRight extends LinearOpMode {
         drive(park);
 
         //parked, everything stops
-        follower.stop();
-        follower.update();
         flywheel.update(0, battery.getVoltage());
         turret.spinTurret(0);
         intakeBoard.runIntake(0);
         transferBoard.runTransfer(0);
         gate.close();
+        //brakes and keeps tracking until auton ends, so teleop starts with the right location even if it slides or gets bumped
+        while (opModeIsActive()) {
+            brake();
+            follower.update();
+            AutonEnd.pose = follower.pose();
+        }
     }
 
     //heading in degrees
@@ -476,17 +480,21 @@ public class AutoRedRight extends LinearOpMode {
 
     private void update() {
         if (hardBrake) {
-            //pushes against the way it's moving, then the motors hold it once it's almost stopped
-            Twist moving = follower.twist();
-            if (Math.hypot(moving.vx, moving.vy) > 2) { //inches per second
-                follower.manual(brakePower(moving.vx), brakePower(moving.vy), 0);
-            } else {
-                follower.stop();
-            }
+            brake();
         }
         follower.update();
         AutonEnd.pose = follower.pose(); //saved every loop, so it works even if time runs out mid move
         updateBoards();
+    }
+
+    //pushes against the way it's moving, then the motors hold it once it's almost stopped
+    private void brake() {
+        Twist moving = follower.twist();
+        if (Math.hypot(moving.vx, moving.vy) > 2) { //inches per second
+            follower.manual(brakePower(moving.vx), brakePower(moving.vy), 0);
+        } else {
+            follower.stop();
+        }
     }
 
     private static double brakePower(double velocity) {
