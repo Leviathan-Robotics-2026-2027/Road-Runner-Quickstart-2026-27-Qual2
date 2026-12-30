@@ -14,9 +14,9 @@ public class Flywheel {
     public static double shotVelocity = 1430; //flywheel speed every auton and teleop uses, ticks per second
     public static double kP = 50; //push back against speed error
     //distance scaling, only on when setDistance is called
-    //tested {inches from the robot center to the goal, speed}, closest first, straight lines in between
+    //tested {inches from the robot center to the goal, speed}, closest first, straight lines in between, all lowered by 5 after testing
     //speeds are for shotVelocity 1430, changing shotVelocity moves all of them
-    private static final double[][] testedSpeeds = {{31, 1410}, {39, 1420}, {47, 1430}, {50.3, 1450}, {53.7, 1460}, {59.2, 1510}};
+    private static final double[][] testedSpeeds = {{31, 1405}, {39, 1415}, {47, 1425}, {50.3, 1445}, {52, 1450}};
 
     public static boolean batteryScaling = true; //true scales the feedforward to the battery voltage
 
@@ -74,7 +74,7 @@ public class Flywheel {
             }
             last = point;
         }
-        return last[1] + 6 * (inches - last[0]); //farther than tested, a guess of 6 more per inch
+        return last[1]; //farther than the last point, stays at the max speed
     }
 
     //shotVelocity, higher when far, lower when the turret faces back

@@ -5,7 +5,6 @@ import com.acmerobotics.roadrunner.ProfileAccelConstraint;
 import com.acmerobotics.roadrunner.TranslationalVelConstraint;
 import com.acmerobotics.roadrunner.Vector2d;
 import com.noahbres.meepmeep.MeepMeep;
-import com.noahbres.meepmeep.core.colorscheme.scheme.ColorSchemeRedDark;
 import com.noahbres.meepmeep.roadrunner.DefaultBotBuilder;
 import com.noahbres.meepmeep.roadrunner.entity.RoadRunnerBotEntity;
 import javax.imageio.ImageIO;
@@ -22,30 +21,41 @@ public class MeepMeepTesting {
                 .setConstraints(75, 75, Math.toRadians(270), Math.toRadians(270), 15)
                 .build();
 
-        //just the first cross, shoot, then the first flower
-        myBot.runAction(myBot.getDrive().actionBuilder(new Pose2d(63, -63, Math.toRadians(270)))
-                .setTangent(Math.toRadians(90)) //starts backwards out of the corner
-                .splineToConstantHeading(new Vector2d(45, -50), Math.toRadians(175)) //shapes the curve, no stop here
-                .splineToSplineHeading(new Pose2d(20, -39, Math.toRadians(180)), Math.toRadians(175)) //done turning here
-                .splineToConstantHeading(new Vector2d(-60, -34), Math.toRadians(185)) //drives forward
-                .waitSeconds(1) //shoots
-                //deep u into the flower, faces 180 the whole time
-                .setTangent(Math.toRadians(0)) //backs straight out
-                .splineToConstantHeading(new Vector2d(-55, -34), Math.toRadians(0))
-                .splineToConstantHeading(new Vector2d(-47, -26), Math.toRadians(90)) //turning point of the u, no stop here
-                .splineToConstantHeading(new Vector2d(-53, -18), Math.toRadians(180))
-                .splineToConstantHeading(new Vector2d(-60, -18), Math.toRadians(180)) //straight into the flower
-                .waitSeconds(2) //shoots from the flower
-                .build());
-
-        //other robot parked in the corner, 18 x 18, the tiny move is just so meep meep draws it there
-        RoadRunnerBotEntity parkedBot = new DefaultBotBuilder(meepMeep)
-                .setDimensions(18, 18)
-                .setColorScheme(new ColorSchemeRedDark())
-                .build();
-        parkedBot.runAction(parkedBot.getDrive().actionBuilder(new Pose2d(-63, -63, 0))
-                .strafeTo(new Vector2d(-62.9, -63))
-                .waitSeconds(60)
+        //backup timeline for when the hive didn't tip, waits are about as long as the real shots and pickups
+        myBot.runAction(myBot.getDrive().actionBuilder(new Pose2d(63, -48, Math.toRadians(270)))
+                .waitSeconds(1.6) //flywheel speeds up, shoots the first 4
+                .strafeTo(new Vector2d(63, -63)) //corner pickup
+                .waitSeconds(1.2)
+                .setTangent(Math.toRadians(105)) //first cross, one big curve
+                .splineToSplineHeading(new Pose2d(10, -41, Math.toRadians(180)), Math.toRadians(180))
+                .splineToConstantHeading(new Vector2d(-58, -34), Math.toRadians(180))
+                .waitSeconds(0.5) //looks for a tag, sees none
+                .setTangent(Math.toRadians(-30)) //back to the start, below the hive supports
+                .splineToConstantHeading(new Vector2d(-26, -42), Math.toRadians(0))
+                .splineToConstantHeading(new Vector2d(60, -42), Math.toRadians(0)) //straight across, faces 180 the whole time
+                .waitSeconds(1.1) //shoots 4
+                .setTangent(Math.toRadians(180)) //same way back, right into the first flower
+                .splineToConstantHeading(new Vector2d(-26, -42), Math.toRadians(180))
+                .splineToConstantHeading(new Vector2d(-53, -15), Math.toRadians(180))
+                .splineToConstantHeading(new Vector2d(-60, -15), Math.toRadians(180))
+                .waitSeconds(1.7) //shoots from the flower
+                .setTangent(Math.toRadians(0)) //backwards l with a 65 degree corner, down to the preload pickup
+                .splineToConstantHeading(new Vector2d(-54, -15), Math.toRadians(0))
+                .splineToConstantHeading(new Vector2d(-48.9, -19.5), Math.toRadians(-65))
+                .splineToConstantHeading(new Vector2d(-33.7, -52.1), Math.toRadians(-65))
+                .splineToConstantHeading(new Vector2d(-40.6, -63), Math.toRadians(180))
+                .splineToConstantHeading(new Vector2d(-63, -63), Math.toRadians(180))
+                .waitSeconds(1.5) //picks up and shoots from here
+                .setTangent(Math.toRadians(20)) //second flower
+                .splineToSplineHeading(new Pose2d(0, -42, Math.toRadians(270)), Math.toRadians(0))
+                .splineToConstantHeading(new Vector2d(16, -42), Math.toRadians(0))
+                .splineToConstantHeading(new Vector2d(23, -49), Math.toRadians(-90))
+                .splineToConstantHeading(new Vector2d(23, -54.5), Math.toRadians(-90))
+                .waitSeconds(0.5)
+                .setTangent(Math.toRadians(90)) //last shot from the right side
+                .splineToConstantHeading(new Vector2d(23, -47), Math.toRadians(90))
+                .splineToSplineHeading(new Pose2d(54, -36, Math.toRadians(180)), Math.toRadians(0))
+                .waitSeconds(1.1) //shoots
                 .build());
 
         try {
@@ -56,7 +66,6 @@ public class MeepMeepTesting {
                     .setDarkMode(true)
                     .setBackgroundAlpha(0.95f)
                     .addEntity(myBot)
-                    .addEntity(parkedBot)
                     .start();
         } catch (IOException e) {
             System.out.println("Could not find the image file in your Downloads folder!");

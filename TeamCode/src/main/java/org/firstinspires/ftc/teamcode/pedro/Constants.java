@@ -17,6 +17,8 @@ import com.qualcomm.hardware.lynx.LynxModule;
 import com.qualcomm.hardware.rev.RevHubOrientationOnRobot;
 import com.qualcomm.robotcore.hardware.DcMotorSimple;
 import com.qualcomm.robotcore.hardware.HardwareMap;
+import com.qualcomm.robotcore.hardware.IMU;
+import com.qualcomm.robotcore.util.ElapsedTime;
 
 //pedro settings, run the tuners at 192.168.43.1:10158 and paste what they give here
 public class Constants {
@@ -85,7 +87,18 @@ public class Constants {
         for (LynxModule hub : h.getAll(LynxModule.class)) {
             hub.setBulkCachingMode(LynxModule.BulkCachingMode.AUTO);
         }
-        return new ThreeWheelIMULocalizer(h, localizerConfig);
+        Localizer localizer = new ThreeWheelIMULocalizer(h, localizerConfig);
+        //the imu says 0 when it misses a reading, which happens right after it starts and turns the whole field
+        //waits for 5 good readings in a row, the pose gets set after this so any jump here is thrown out
+        IMU imu = h.get(IMU.class, "imu");
+        ElapsedTime timer = new ElapsedTime();
+        int good = 0;
+        while (good < 5 && timer.seconds() < 1) {
+            localizer.update();
+            good = imu.getRobotYawPitchRollAngles().getAcquisitionTime() != 0 ? good + 1 : 0;
+        }
+        localizer.update();
+        return localizer;
     }
 
     public static Follower create(HardwareMap h) {

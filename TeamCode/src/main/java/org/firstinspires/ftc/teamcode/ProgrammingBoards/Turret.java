@@ -86,6 +86,9 @@ public class Turret {
     private double lastTrimTime = -1;
     private String limelightStatus = "";
     private final ElapsedTime pipelineTimer = new ElapsedTime(); //since it last tried to switch the pipeline
+    private double zeroFix = 0; //degrees added to the encoder, from the limelight after a corner reset
+    private Pose resetPose = null; //the corner it was reset in
+    private boolean fixZeroNext = false; //true after a corner reset, until the limelight is sure
     private boolean pivotAtCenter = false; //true ignores turretOffsetX
     private double aimOffset = 0; //manual aim fix, counterclockwise is positive
     private Limelight3A limelight;
@@ -119,10 +122,48 @@ public class Turret {
         }
     }
 
+    //for auton and TeleRedRight, only sets 0 the first time after the robot turns on or after resetAngle, turret must face robot forward then
+    //keeps the real angle after that, so it can start pointing anywhere
+    public void zeroOnce() {
+        String saved = System.getProperty("turretZeroFix"); //lasts through sloth loads, gone when the robot turns off
+        if (saved == null) {
+            zeroNow();
+        } else {
+            zeroFix = Double.parseDouble(saved);
+        }
+    }
+
     //makes the current turret position count as 0 degrees, turret should face robot forward
     public void resetAngle() {
         turret.setMode(DcMotor.RunMode.STOP_AND_RESET_ENCODER);
         turret.setMode(DcMotor.RunMode.RUN_WITHOUT_ENCODER);
+        zeroFix = 0;
+        System.clearProperty("turretZeroFix"); //the next zeroOnce starts over
+    }
+
+    //same, but zeroOnce keeps this one
+    public void zeroNow() {
+        resetAngle();
+        setZeroFix(0);
+    }
+
+    private void setZeroFix(double degrees) {
+        zeroFix = degrees;
+        System.setProperty("turretZeroFix", String.valueOf(degrees));
+    }
+
+    //call after a corner reset, forgets the old limelight fix
+    //the location is exact now, so the next time the limelight is sure, anything still off is the turret's 0 and gets fixed for good
+    public void fixZero(Pose pose) {
+        resetPose = pose;
+        resetTagTrim();
+        fixZeroNext = true;
+    }
+
+    //angle from the encoder, counterclockwise is positive
+    private double readAngle() {
+        double degrees = turret.getCurrentPosition() * 360.0 / ticksPerRev;
+        return (encoderReversed ? -degrees : degrees) + zeroFix;
     }
 
     //positive power = counterclockwise
@@ -149,10 +190,7 @@ public class Turret {
 
     //turret angle in degrees from robot forward, counterclockwise is positive
     public double getAngle() {
-        double degrees = turret.getCurrentPosition() * 360.0 / ticksPerRev;
-        if (encoderReversed) {
-            degrees = -degrees;
-        }
+        double degrees = readAngle();
         int i = historyCount % historySize;
         historyTimes[i] = System.currentTimeMillis();
         historyAngles[i] = degrees;
@@ -162,13 +200,13 @@ public class Turret {
 
     //true when the turret is within 35 degrees of straight back, works for 180 and -180
     public boolean isFacingBack() {
-        double degrees = Math.abs(turret.getCurrentPosition() * 360.0 / ticksPerRev) % 360;
+        double degrees = Math.abs(readAngle()) % 360;
         return Math.abs(degrees - 180) <= 35;
     }
 
     //true when the turret is within 35 degrees of straight left or right
     public boolean isSideways() {
-        double degrees = Math.abs(turret.getCurrentPosition() * 360.0 / ticksPerRev) % 180;
+        double degrees = Math.abs(readAngle()) % 180;
         return Math.abs(degrees - 90) < 35;
     }
 
@@ -620,6 +658,15 @@ public class Turret {
         moveToTarget(currentAngle, turretRate);
     }
 
+    //true if the limelight is sending new pictures on the right pipeline, even with no tags in them
+    public boolean cameraWorks() {
+        if (limelight == null) {
+            return false;
+        }
+        LLResult result = limelight.getLatestResult();
+        return result != null && result.getStaleness() <= maxStaleness && result.getPipelineIndex() == 0;
+    }
+
     //true if the camera sees any tag on the goal cell, a tipped cell hides its tags
     public boolean seesGoalTag(Pose pose) {
         if (limelight == null) {
@@ -817,6 +864,18 @@ public class Turret {
 
         boolean moving = Math.hypot(robotVel.vx, robotVel.vy) > 3 || Math.abs(Math.toDegrees(robotVel.omega)) > 10;
         double average = sureAverage();
+        if (fixZeroNext && pose.distance(resetPose) > 6) {
+            fixZeroNext = false; //drove away before the limelight was sure, location isn't exact anymore
+        }
+        if (fixZeroNext && !moving && !Double.isNaN(average)) {
+            fixZeroNext = false;
+            setZeroFix(zeroFix - average);
+            for (int i = 0; i < historySize; i++) {
+                historyAngles[i] -= average; //old angles had the same mistake
+            }
+            resetTagTrim();
+            average = Double.NaN; //waits for new pictures
+        }
         if (!Double.isNaN(average)) {
             if (Math.abs(targetAngle - getAngle()) < 3) { //the turret also has to be pointing there
                 lockTimer.reset();

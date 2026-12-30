@@ -8,6 +8,7 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.math.Twist;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
+import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
@@ -34,8 +35,9 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 //turret only aims ahead for the robot speed while shooting
 //useScaling makes flywheel speed go up with distance, speed and p go down a little when the turret faces back
 //light is red with no balls, orange with 2, green with 4
-//orange and green flash while the limelight and turret are locked on, white flashes with 15 seconds left, blue flashes on a corner reset
+//orange and green flash while the limelight and turret are locked on, white flashes with 15 seconds left, solid blue for 1 second on a corner reset
 //short buzz when the 4th ball is in
+//solid white light and nonstop rumble after 2 minutes
 @Config
 @TeleOp(name = "TeleTest")
 public class TeleTest extends LinearOpMode {
@@ -82,11 +84,21 @@ public class TeleTest extends LinearOpMode {
         matchTimer.reset();
 
         while (opModeIsActive()) {
+            //teleop is over at 2 minutes, rumbles until it's stopped, starts again if another buzz cut it off
+            if (matchTimer.seconds() >= 120) {
+                if (!gamepad1.isRumbling()) {
+                    gamepad1.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
+                }
+                if (!gamepad2.isRumbling()) {
+                    gamepad2.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
+                }
+            }
+
             //corner reset, works in any corner as long as the robot is pushed flat against both walls
             if (gamepad1.square && !lastSquare) {
                 localizer.setPose(cornerPose(localizer.pose())); //closest corner to where odometry thinks it is
                 turret.resetTagTrim();
-                light.flashBlue();
+                light.showBlue();
             }
             lastSquare = gamepad1.square;
 
@@ -229,7 +241,9 @@ public class TeleTest extends LinearOpMode {
                 }
                 color = preloaded ? Light.green : ballColor(full, intake, transfer);
             }
-            if (matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
+            if (matchTimer.seconds() >= 120) {
+                light.setColor(1); //solid white, teleop is over
+            } else if (matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
                 light.setColor(matchTimer.seconds() % 0.3 < 0.15 ? 1 : 0); //flashes white for 3 seconds, 15 seconds left
             } else {
                 light.showBalls(color, turret.isLocked());

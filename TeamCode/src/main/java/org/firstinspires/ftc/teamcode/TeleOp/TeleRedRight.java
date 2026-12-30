@@ -24,6 +24,7 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 
 //match teleop, same controls as last qual, starts where AutoRedRight ended
 //gamepad 1:
+//  triangle during init sets the turret's 0, only when it's facing straight, not in TeleTestDualController
 //  sticks drive at full speed, right trigger slows it down
 //  right bumper switches the ramp between up and down
 //  square resets the location in the closest corner, same as circle on gamepad 2
@@ -46,8 +47,9 @@ public class TeleRedRight extends LinearOpMode {
 
         Localizer localizer = Constants.createLocalizer(hardwareMap); //keeps track of where the robot is
         //starts where auton ended, or the corner if auton didn't run
-        boolean fromAuton = useAutonEnd && AutonEnd.pose != null;
-        localizer.setPose(fromAuton ? AutonEnd.pose : corner);
+        Pose autonEnd = useAutonEnd ? AutonEnd.get() : null;
+        Pose startPose = autonEnd != null ? autonEnd : corner;
+        localizer.setPose(startPose);
         Drivetrain drivetrain = new Drivetrain(hardwareMap);
         drivetrain.brakeMotors();
         Flywheel flywheel = new Flywheel(hardwareMap);
@@ -57,15 +59,16 @@ public class TeleRedRight extends LinearOpMode {
         Ramp ramp = new Ramp(hardwareMap);
         ramp.raise(); //goes up at init
         Turret turret = new Turret(hardwareMap);
-        if (!fromAuton) {
-            turret.resetAngle(); //turret must face robot forward at init, after auton it keeps its angle
+        if (useAutonEnd) {
+            turret.zeroOnce(); //keeps its angle from auton, turret must face robot forward the first time after turning on
+        } else {
+            turret.resetAngle(); //turret must face robot forward at init
         }
         Light light = new Light(hardwareMap);
         VoltageSensor battery = hardwareMap.voltageSensor.iterator().next();
 
         boolean rampDown = false;
         double velocityAdjust = 0; //added to the flywheel speed by the gamepad 2 dpad
-        boolean warnedEnd = false;
         boolean lastRampButton = false;
         boolean lastBuzzButton = false;
         boolean lastReset = false;
@@ -74,33 +77,47 @@ public class TeleRedRight extends LinearOpMode {
         boolean transferFull = false; //true once cs2 stops the transfer
         boolean full = false; //true once cs1 sees the 4th ball
         double color = 0.28; //red
-        ElapsedTime fullTimer = new ElapsedTime(); //since the transfer got full
+        ElapsedTime fullTimer = new ElapsedTime();  //since the transfer got full
         ElapsedTime transferTimer = new ElapsedTime(); //since cs2 last saw balls
         ElapsedTime matchTimer = new ElapsedTime(); //since start
 
-        telemetry.addData("starting from", fromAuton ? "where auton ended" : "the corner, turret must face straight");
-        telemetry.addData("pose", "x %.1f  y %.1f  heading %.1f", localizer.pose().x(), localizer.pose().y(),
-                Math.toDegrees(localizer.pose().heading()));
-        telemetry.update();
+        while (opModeInInit()) {
+            if (useAutonEnd) {
+                if (gamepad1.triangle) {
+                    turret.zeroNow(); //only if the turret is off, turn it to face straight by hand first
+                }
+                localizer.update();
+            }
+        }
         waitForStart();
         if (isStopRequested()) return;
-        AutonEnd.pose = null; //only used once
+        //sets it again, the imu can jump during init and that would turn the whole field
+        localizer.update();
+        localizer.setPose(startPose);
+        AutonEnd.clear(); //only used once
         matchTimer.reset();
 
         while (opModeIsActive()) {
-            //teleop is over at 2 minutes, rumbles until it's stopped
-            if (!warnedEnd && matchTimer.seconds() >= 120) {
-                gamepad1.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
-                gamepad2.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
-                warnedEnd = true;
+            //teleop is over at 2 minutes, rumbles until it's stopped, starts again if another buzz cut it off
+            if (matchTimer.seconds() >= 120) {
+                if (!gamepad1.isRumbling()) {
+                    gamepad1.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
+                }
+                if (!gamepad2.isRumbling()) {
+                    gamepad2.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
+                }
             }
 
             //resets the location to the closest corner, push flat against both walls first
             boolean reset = gamepad1.square || gamepad2.circle;
             if (reset && !lastReset) {
                 localizer.setPose(TeleTest.cornerPose(localizer.pose()));
-                turret.resetTagTrim();
-                light.flashBlue();
+                if (useAutonEnd) {
+                    turret.fixZero(localizer.pose()); //limelight also fixes the turret's 0
+                } else {
+                    turret.resetTagTrim();
+                }
+                light.showBlue();
                 gamepad1.rumble(500); //so everyone knows the reset happened
                 gamepad2.rumble(500);
             }
@@ -165,19 +182,14 @@ public class TeleRedRight extends LinearOpMode {
 
             //turret
             boolean still = Math.hypot(moving.vx, moving.vy) < 3 && Math.abs(Math.toDegrees(moving.omega)) < 10;
-            String turretMode;
             if (gamepad2.triangle && still) {
                 //only the tags, no odometry, holds its aim if it can't see any
-                if (turret.aimAtTag(pose)) {
-                    turretMode = "limelight only";
-                } else {
+                if (!turret.aimAtTag(pose)) {
                     turret.holdTarget();
-                    turretMode = "limelight only, no tags seen";
                 }
             } else {
                 //limelight aims when it sees tags, odometry fills in when it doesn't
                 turret.aimWithLimelight(pose, moving, shooting);
-                turretMode = "auto";
             }
 
             //gate is only open while shooting
@@ -230,8 +242,10 @@ public class TeleRedRight extends LinearOpMode {
                 color = TeleTest.ballColor(full, intake, transfer);
             }
 
-            //red with no balls, orange with 2, green with 4, orange and green flash while it's locked on, blue flashes on a corner reset
-            if (matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
+            //red with no balls, orange with 2, green with 4, orange and green flash while it's locked on, solid blue for 1 second on a corner reset
+            if (matchTimer.seconds() >= 120) {
+                light.setColor(1); //solid white, teleop is over
+            } else if (matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
                 light.setColor(matchTimer.seconds() % 0.3 < 0.15 ? 1 : 0); //flashes white for 3 seconds, 15 seconds left
             } else {
                 light.showBalls(color, turret.isLocked());
@@ -239,15 +253,8 @@ public class TeleRedRight extends LinearOpMode {
 
             telemetry.addData("Target", targetVelocity);
             telemetry.addData("Actual", flywheel.returnVel());
-            telemetry.addData("velocity adjust", velocityAdjust);
-            telemetry.addData("distance", Turret.getDistanceToGoal(pose));
-            telemetry.addData("ramp", rampDown ? "down" : "up");
             telemetry.addData("full", full);
-            telemetry.addData("pose", "x %.1f  y %.1f  heading %.1f", pose.x(), pose.y(), Math.toDegrees(pose.heading()));
-            telemetry.addData("turret mode", turretMode);
-            telemetry.addData("turret angle", "%.1f  target %.1f", turret.getAngle(), turret.getTargetAngle());
             telemetry.addData("locked on", turret.isLocked());
-            telemetry.addData("limelight", turret.getLimelightStatus());
             telemetry.addData("tags seen", turret.getTagCount());
             telemetry.update();
         }

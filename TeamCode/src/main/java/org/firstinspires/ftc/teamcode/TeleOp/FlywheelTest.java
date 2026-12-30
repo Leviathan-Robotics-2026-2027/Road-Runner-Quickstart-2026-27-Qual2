@@ -10,6 +10,7 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Flywheel;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Gate;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Intake;
+import org.firstinspires.ftc.teamcode.ProgrammingBoards.Light;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Transfer;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Turret;
 
@@ -19,6 +20,7 @@ import org.firstinspires.ftc.teamcode.ProgrammingBoards.Turret;
 //gate is closed unless right bumper is held
 //square outtakes both at full speed
 //dpad up and down change the flywheel speed by 5
+//light is red with no balls, orange with 2, green with 4, never flashes
 //turret isn't powered, turn it by hand to test the lower speed and p when facing back
 @TeleOp(name = "FlywheelTest")
 public class FlywheelTest extends LinearOpMode {
@@ -32,6 +34,8 @@ public class FlywheelTest extends LinearOpMode {
         Intake intake = new Intake(hardwareMap);
         Transfer transfer = new Transfer(hardwareMap);
         Gate gate = new Gate(hardwareMap); //starts closed
+        Light light = new Light(hardwareMap);
+        double color = 0.28; //red
         Turret turret = new Turret(hardwareMap); //only read, never powered
         turret.resetAngle(); //turret must face robot forward at init
         VoltageSensor battery = hardwareMap.voltageSensor.iterator().next();
@@ -96,6 +100,14 @@ public class FlywheelTest extends LinearOpMode {
                 intake.runIntake(0);
                 transfer.runTransfer(0);
             }
+
+            //light keeps its color while shooting until it's empty
+            if (!gamepad1.right_bumper || gamepad1.square) {
+                color = TeleTest.ballColor(false, intake, transfer);
+            } else if (gate.isReady() && TeleTest.isEmpty(intake, transfer)) {
+                color = 0.28; //red as soon as the last ball is gone
+            }
+            light.setColor(color);
 
             telemetry.addData("Target", testVelocity);
             telemetry.addData("Actual", flywheel.returnVel());

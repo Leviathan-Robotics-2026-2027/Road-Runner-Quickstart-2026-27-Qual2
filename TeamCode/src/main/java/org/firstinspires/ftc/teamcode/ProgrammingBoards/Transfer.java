@@ -13,8 +13,8 @@ import com.qualcomm.robotcore.util.ElapsedTime;
 @Config
 public class Transfer {
     //edit these live in the dashboard config tab
-    public static double transferSpeed = 0.8; //full transfer speed, 0 to 1
-    public static double shootSpeed = 0.8; //transfer speed when shooting, no color sensor, 0 to 1
+    public static double transferSpeed = 0.7; //full transfer speed, 0 to 1
+    public static double shootSpeed = 0.7; //transfer speed when shooting, no color sensor, 0 to 1
     public static boolean useColorSensor = true; //false turns off the cs2 stop
 
     //struggle stop, stops when the speed jumps around or drops a lot

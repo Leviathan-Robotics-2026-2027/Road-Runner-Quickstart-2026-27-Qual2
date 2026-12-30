@@ -29,7 +29,7 @@ public class AutoRedRight extends LinearOpMode {
     public static double maxMoveTime = 5; //gives up on a move after this many seconds, so it can't get stuck on a wall
     public static double shortMoveTime = 1.5; //same but for the short straight moves
     public static double firstAimLeft = 4; //degrees the turret aims to the left for the first shot
-    public static double crossAimLeft = 5; //degrees the turret aims to the left for the shot after the first cross
+    public static double crossAimLeft = 6; //degrees the turret aims to the left for the shot after the first cross
     public static double flowerAimLeft = 3; //same but for the first flower shot
     public static double stuckSpeed = 4; //inches per second, slower than this in the corner or flower means it's stuck
 
@@ -52,6 +52,7 @@ public class AutoRedRight extends LinearOpMode {
     private final ElapsedTime transferTimer = new ElapsedTime(); //since cs2 last saw the transfer full
     private final ElapsedTime fullTimer = new ElapsedTime(); //since the transfer got full
     private final ElapsedTime autoTimer = new ElapsedTime(); //since auton started
+    private double leaveAt = leaveTime; //leaveTime, changes if the hive didn't tip
     private double shotChange = 0; //added to shotVelocity right now
     private double exactVelocity = 0; //used instead of shotVelocity and shotChange, 0 means off
     private boolean hardBrake = false; //true stops the robot as fast as it can and keeps it there
@@ -62,15 +63,13 @@ public class AutoRedRight extends LinearOpMode {
         //each path starts where the last one ends
         Pose startPose = pose(63, -48, 270); //same as meep meep
         Pose corner = pose(63, -65, 270); //pushes into the wall
-        Pose crossCurve = pose(45, -50, 270); //shapes the curve, no stop here
-        Pose crossTurned = pose(20, -39, 180); //done turning here, drives forward the rest of the way because that's faster than sideways
-        Pose farSpot = pose(-60, -34, 180);
-        Pose uStart = pose(-55, -34, 180);
+        Pose crossMiddle = pose(10, -41, 180); //done turning here, drives forward the rest of the way because that's faster than sideways
+        Pose farSpot = pose(-58, -34, 180); //slides a few inches past this, any farther hits the wall
         Pose uTurn = pose(-47, -26, 180); //turning point of the u
-        Pose uEnd = pose(-53, -18, 180); //lined up with the flower here, straight in after
-        Pose flowerSlow = pose(-56.5, -18, 180); //slowest from here to the flower
-        Pose firstFlowerSpot = pose(-60, -18, 180); //stops about 1 inch before this
-        Pose backUpSpot = pose(-50, -18, 180);
+        Pose uEnd = pose(-53, -15, 180); //lined up with the flower here, straight in after
+        Pose flowerSlow = pose(-56.5, -15, 180); //slowest from here to the flower
+        Pose firstFlowerSpot = pose(-60, -15, 180); //stops about 1 inch before this
+        Pose backUpSpot = pose(-50, -15, 180);
         Pose middleBack = pose(0, -42, 270);
         Pose turnIn = pose(16, -42, 270); //corner of the l starts here, no stop here
         Pose secondFlowerIn = pose(23, -49, 270); //corner ends here, straight into the second flower after
@@ -87,7 +86,7 @@ public class AutoRedRight extends LinearOpMode {
         flywheel = new Flywheel(hardwareMap);
         turret = new Turret(hardwareMap);
         turret.usePivotAtCenter(); //same angles the shots were tuned with
-        turret.resetAngle(); //turret must face robot forward at init
+        turret.zeroOnce(); //turret must face robot forward the first time after turning on
         battery = hardwareMap.voltageSensor.iterator().next();
         follower = Constants.create(hardwareMap);
         follower.setPose(startPose);
@@ -95,16 +94,14 @@ public class AutoRedRight extends LinearOpMode {
         Path cornerPickup = line(startPose, corner)
                 .with(Constants.foresightConfig.maxPathSpeed.at(0.4)); //slow into the corner
 
-        //crosses to the other side in one move, turns to 180 right after the corner
+        //crosses to the other side in one move, one big curve out of the corner that slowly turns to 180
         Path firstCross = Paths.path(
-                spline(corner, 90, crossCurve, 175), //starts backwards
-                smoothSpline(crossCurve, 175, crossTurned, 175, 0, 0),
-                spline(crossTurned, 175, farSpot, 185));
+                smoothSpline(corner, 105, crossMiddle, 180, 0, 0), //starts backwards
+                spline(crossMiddle, 180, farSpot, 180));
 
         //deep u into the first flower, faces 180 the whole time
         Path toFirstFlower = Paths.path(
-                spline(farSpot, 0, uStart, 0), //backs straight out
-                spline(uStart, 0, uTurn, 90),
+                spline(farSpot, 0, uTurn, 90), //starts backwards
                 spline(uTurn, 90, uEnd, 180) //starts slowing down here so it doesn't bounce off the flower
                         .with(Constants.foresightConfig.maxPathSpeed.at(0.5)),
                 line(uEnd, flowerSlow) //straight in, slower
@@ -135,6 +132,50 @@ public class AutoRedRight extends LinearOpMode {
         Path park = line(finalShootSpot, parkSpot);
         Path toPreloadPickup = line(finalShootSpot, preloadPickup);
 
+        //backup paths, only used if the hive didn't tip from the first shots
+        Pose belowHive = pose(-26, -42, 180); //3 inches lower than the first cross here, more room for the hive supports
+        Pose backShotSpot = pose(60, -42, 180); //near the start spot, same y as below the hive, 3 inches off the wall so it doesn't hit it
+        Pose backSlow = pose(38, -42, 180); //starts slowing down here
+        //curves down to y = -42, then straight across, faces 180 the whole time
+        Path backToStart = Paths.path(
+                spline(farSpot, -30, belowHive, 0), //starts backwards
+                line(belowHive, backSlow),
+                line(backSlow, backShotSpot) //slower so it doesn't slide into the wall
+                        .with(Constants.foresightConfig.maxPathSpeed.at(0.4)));
+        //same way back, then goes right into the first flower instead of stopping at the wall first
+        Path startToFlower = Paths.path(
+                line(backShotSpot, belowHive),
+                spline(belowHive, 180, uEnd, 180),
+                line(uEnd, flowerSlow)
+                        .with(Constants.foresightConfig.maxPathSpeed.at(0.35)),
+                line(flowerSlow, firstFlowerSpot)
+                        .with(Constants.foresightConfig.maxPathSpeed.at(0.3)));
+        //from the first flower to the preload pickup, faces 180 the whole time
+        //backwards l with a 65 degree corner, steep line down to the right, then flat along the bottom wall
+        Pose steepStart = pose(-48.9, -19.5, 180);
+        Pose steepSlow = pose(-37.9, -43.1, 180); //slower from here through the corner so it doesn't slide into the wall
+        Pose steepEnd = pose(-33.7, -52.1, 180); //corner is at (-28.6, -63), rounded a little so it doesn't stop there
+        Pose flatStart = pose(-40.6, -63, 180);
+        Pose preloadIn = pose(-54, -63, 180); //slower after this
+        Path flowerToPreload = Paths.path(
+                corner(pose(-54, -15, 180), Vector2D.cartesian(-51, -15), steepStart), //starts where the back up ends
+                line(steepStart, steepSlow),
+                line(steepSlow, steepEnd)
+                        .with(Constants.foresightConfig.maxPathSpeed.at(0.7)),
+                corner(steepEnd, Vector2D.cartesian(-28.6, -63), flatStart)
+                        .with(Constants.foresightConfig.maxPathSpeed.at(0.7)),
+                line(flatStart, preloadIn),
+                line(preloadIn, pose(-69, -63, 180)) //past the wall so it pushes into it
+                        .with(Constants.foresightConfig.maxPathSpeed.at(0.5)));
+        //same second flower, but starts from the preload pickup
+        Path preloadToSecondFlower = Paths.path(
+                smoothSpline(pose(-62, -64, 180), 20, middleBack, 0, 0, 0),
+                line(middleBack, turnIn),
+                spline(turnIn, 0, secondFlowerIn, -90)
+                        .with(Constants.foresightConfig.maxPathSpeed.at(0.8)),
+                line(secondFlowerIn, secondFlowerSpot)
+                        .with(Constants.foresightConfig.maxPathSpeed.at(0.5)));
+
         //turret turns to the first shot during init, so it's already aimed at start
         turret.addAimOffset(firstAimLeft);
         while (opModeInInit()) {
@@ -146,10 +187,12 @@ public class AutoRedRight extends LinearOpMode {
 
         //flywheel and turret run the whole time from here, see updateBoards
         //shoots as soon as the flywheel is up to speed
-        shotChange = 25; //a little faster for the first shot
+        shotChange = 27.5; //a little faster for the first shot
+        flywheel.setPChange(5);
         waitForFlywheel();
         shoot();
         turret.addAimOffset(crossAimLeft - firstAimLeft); //already set for the shot after the cross, so it doesn't turn late
+        flywheel.setPChange(0);
         shotChange = -12.5; //a little slower for the shot after the cross
 
         //drives into the corner with the intake on
@@ -167,8 +210,20 @@ public class AutoRedRight extends LinearOpMode {
         });
         follower.hold(farSpot, true); //fixes its spot while the gate opens
         intaking = false;
-        shoot();
-        exactVelocity = 1397.5; //first flower shot
+        boolean didntTip = checkDidntTip(); //no april tag means this side can't be shot into
+        if (didntTip) {
+            //goes back and shoots these 4 from the start, same aim and speed as the first shot
+            turret.addAimOffset(firstAimLeft - crossAimLeft);
+            shotChange = 27.5;
+            flywheel.setPChange(5);
+            driveNoStop(backToStart, maxMoveTime);
+            follower.hold(backShotSpot, true); //fixes its spot while the gate opens
+            shoot();
+            turret.addAimOffset(crossAimLeft - firstAimLeft);
+        } else {
+            shoot();
+        }
+        exactVelocity = 1392.5; //first flower shot
         flywheel.setPChange(-5);
         turret.addAimOffset(flowerAimLeft - crossAimLeft); //switches to the flower aim
 
@@ -176,11 +231,19 @@ public class AutoRedRight extends LinearOpMode {
         intaking = true;
         keepIntaking = true;
         //ramp stays up until it has backed out a little, there's a wall before that
-        driveNoStop(toFirstFlower, flowerMaxTime, seconds -> {
-            if (follower.pose().x() >= -54) { //starts at -60, turning point is -47
-                ramp.drop();
-            }
-        });
+        if (didntTip) {
+            driveNoStop(startToFlower, maxMoveTime, seconds -> {
+                if (follower.pose().x() <= -30) { //past the hive supports
+                    ramp.drop();
+                }
+            });
+        } else {
+            driveNoStop(toFirstFlower, flowerMaxTime, seconds -> {
+                if (follower.pose().x() >= -54) { //starts at -58, turning point is -47
+                    ramp.drop();
+                }
+            });
+        }
         ramp.drop(); //in case the move ended early
         hardBrake = true; //stops right there so it can't bounce off the flower
         shootFour(); //shoots in the flower, intake never stops until it leaves
@@ -189,16 +252,34 @@ public class AutoRedRight extends LinearOpMode {
         stopWhenFull = true; //for the last two pickups
 
         exactVelocity = 0;
-        shotChange = 0; //last shot is the normal speed
+        shotChange = 5; //a little faster for the last two shots
         flywheel.setPChange(0);
         turret.addAimOffset(-flowerAimLeft); //back to normal aim
 
         ElapsedTime leaveTimer = new ElapsedTime();
         driveNoStop(backUp, shortMoveTime, 3, seconds -> {}); //doesn't stop, goes right into the next move
 
+        if (didntTip) {
+            //gets the preloads now and shoots them from there
+            exactVelocity = 1460; //far shot, same as the max teleop speed that was tested
+            leaveAt = 21; //leaves time for the second flower
+            driveNoStop(flowerToPreload, flowerMaxTime, seconds -> {
+                if (leaveTimer.seconds() >= 1.1) { //ramp is out of the flower
+                    ramp.raise();
+                    intaking = true;
+                }
+            });
+            ramp.raise(); //in case the move ended early
+            intaking = true;
+            pickupPreloads();
+            shoot(); //everything is off after
+            exactVelocity = 0;
+            leaveAt = 26; //last time to leave the second flower and still shoot
+        }
+
         //ramp goes up 1.1 seconds after leaving the flower
         //ramp drops at x = -14, intake turns on at x = -6
-        driveNoStop(secondFlower, flowerMaxTime, seconds -> {
+        driveNoStop(didntTip ? preloadToSecondFlower : secondFlower, flowerMaxTime, seconds -> {
             if (follower.pose().x() >= -6) {
                 intaking = true;
             }
@@ -212,7 +293,7 @@ public class AutoRedRight extends LinearOpMode {
         ramp.drop();
         intaking = true;
         follower.stop(); //brakes, so it doesn't push on the flower
-        waitForFull(0.5); //leaves with 4 balls, or after 0.5 seconds
+        waitForFull(1); //leaves with 4 balls, or after 1 second
 
         //ramp goes up partway through the move, intake still on
         driveNoStop(finalShoot, flowerMaxTime, seconds -> {
@@ -224,29 +305,25 @@ public class AutoRedRight extends LinearOpMode {
         ramp.raise(); //in case the move ended early
         shoot(); //everything is off after
 
-        //picks up the last 4 balls, intake turns on about 1 second before it gets there
-        driveNoStop(toPreloadPickup, maxMoveTime, seconds -> {
-            if (seconds > 0.5 && follower.remainingDistance() <= 55) { //inches left
-                intaking = true;
-            }
-        });
-        intaking = true; //in case the move ended early
-        //double take, turns around 6 inches out, slides about 4 more
-        //does it again until it has 4 balls, or at leaveTime
-        do {
-            doubleTake(6);
-            follower.stop();
-            waitForFull(0.75); //gives the sensors time to see the last ball
-        } while (opModeIsActive() && !full && autoTimer.seconds() < leaveTime);
+        if (!didntTip) { //already got these if it didn't tip
+            //picks up the last 4 balls, intake turns on about 1 second before it gets there
+            driveNoStop(toPreloadPickup, maxMoveTime, seconds -> {
+                if (seconds > 0.5 && follower.remainingDistance() <= 55) { //inches left
+                    intaking = true;
+                }
+            });
+            intaking = true; //in case the move ended early
+            pickupPreloads();
 
-        //back to the same shooting spot, intake still on
-        //starts from where it really is, and tries again if it gets stuck, so it never shoots from the left
-        do {
-            driveNoStop(line(follower.pose(), finalShootSpot)
-                    .with(Constants.foresightConfig.maxPathSpeed.at(1.0)), maxMoveTime);
-        } while (opModeIsActive() && follower.pose().distance(finalShootSpot) > 12);
-        follower.stop(); //brakes where it is, doesn't go back to fix its spot
-        shoot(1.5); //everything is off after
+            //back to the same shooting spot, intake still on
+            //starts from where it really is, and tries again if it gets stuck, so it never shoots from the left
+            do {
+                driveNoStop(line(follower.pose(), finalShootSpot)
+                        .with(Constants.foresightConfig.maxPathSpeed.at(1.0)), maxMoveTime);
+            } while (opModeIsActive() && follower.pose().distance(finalShootSpot) > 12);
+            follower.stop(); //brakes where it is, doesn't go back to fix its spot
+            shoot(1.5); //everything is off after
+        }
 
         drive(park);
 
@@ -260,7 +337,11 @@ public class AutoRedRight extends LinearOpMode {
         while (opModeIsActive()) {
             brake();
             follower.update();
-            AutonEnd.pose = follower.pose();
+            AutonEnd.save(follower.pose());
+            telemetry.addData("auton ended at", "x %.1f  y %.1f  heading %.1f", follower.pose().x(), follower.pose().y(),
+                    Math.toDegrees(follower.pose().heading()));
+            telemetry.addData("turret angle", turret.getAngle());
+            telemetry.update();
         }
     }
 
@@ -272,6 +353,11 @@ public class AutoRedRight extends LinearOpMode {
     //straight line, turns evenly on the way
     private static Path line(Pose start, Pose end) {
         return Paths.line(start, end).linear(start, end);
+    }
+
+    //rounded corner between two straight lines, point is where the lines would meet
+    private static Path corner(Pose start, Vector2D point, Pose end) {
+        return Paths.curve(start.toVector2D(), point, end.toVector2D()).linear(start, end);
     }
 
     //same curve as splineTo in meep meep, turns evenly on the way
@@ -375,21 +461,54 @@ public class AutoRedRight extends LinearOpMode {
         driveNoStop(line(from, behind(from, distance + 6)), 1, 6, seconds -> {});
     }
 
-    //backs straight out this many inches and drives in again at full power, ends early once it has 4 balls or it's leaveTime
+    //full power forward (1) or back (-1), keeps facing 180 and on the same y as the start
+    //without this the side wall drags on one side and turns the robot
+    private void driveStraight(double power, Pose start) {
+        double turnOff = Math.IEEEremainder(Math.PI - follower.pose().heading(), 2 * Math.PI); //radians, positive needs to turn left
+        double turn = Math.max(-0.4, Math.min(0.4, 2 * turnOff));
+        double left = Math.max(-0.2, Math.min(0.2, 0.1 * (follower.pose().y() - start.y()))); //facing 180, so left is -y
+        follower.manual(power, left, turn);
+    }
+
+    //backs straight out this many inches and drives in again at full power, ends early once it has 4 balls or it's leaveAt
     //no path here, a path pushes into the side wall and can get stuck on it
     private void doubleTake(double distance) {
         Pose start = follower.pose();
         ElapsedTime timer = new ElapsedTime();
-        while (opModeIsActive() && !full && autoTimer.seconds() < leaveTime && timer.seconds() < 0.7 && follower.pose().distance(start) < distance) {
-            follower.manual(-1, 0, 0);
+        while (opModeIsActive() && !full && autoTimer.seconds() < leaveAt && timer.seconds() < 0.7 && follower.pose().distance(start) < distance) {
+            driveStraight(-1, start);
             update();
         }
         timer.reset();
         //done once it's stopped by the wall, or after 1 second
-        while (opModeIsActive() && !full && autoTimer.seconds() < leaveTime && timer.seconds() < 1 && (timer.seconds() < 0.4 || follower.twist().vx > stuckSpeed)) {
-            follower.manual(1, 0, 0);
+        while (opModeIsActive() && !full && autoTimer.seconds() < leaveAt && timer.seconds() < 1 && (timer.seconds() < 0.4 || follower.twist().vx > stuckSpeed)) {
+            driveStraight(1, start);
             update();
         }
+    }
+
+    //double take, turns around 6 inches out, slides about 4 more
+    //does it again until it has 4 balls, or at leaveAt
+    private void pickupPreloads() {
+        do {
+            doubleTake(6);
+            follower.stop();
+            waitForFull(0.75); //gives the sensors time to see the last ball
+        } while (opModeIsActive() && !full && autoTimer.seconds() < leaveAt);
+    }
+
+    //looks for an april tag on this side of the hive, they only show if the first shots tipped it
+    //done as soon as it sees one, didn't tip if there's none for 0.5 seconds
+    //if the limelight isn't working it can't tell, so it does the normal auton
+    private boolean checkDidntTip() {
+        ElapsedTime timer = new ElapsedTime();
+        while (opModeIsActive() && timer.seconds() < 0.5) {
+            update();
+            if (turret.seesGoalTag(follower.pose())) {
+                return false;
+            }
+        }
+        return turret.cameraWorks();
     }
 
     //backs out and pushes in again, for the corner
@@ -436,14 +555,14 @@ public class AutoRedRight extends LinearOpMode {
         shooting = false;
     }
 
-    //shoots until cs2 has seen 4 balls go by, at least 2.5 seconds and at most 3
+    //shoots until cs2 has seen 4 balls go by, at least 1.5 seconds and at most 2
     private void shootFour() {
         intaking = false;
         shooting = true;
         transferBoard.resetBallsPassed();
         ElapsedTime timer = new ElapsedTime();
         int balls = 0;
-        while (opModeIsActive() && timer.seconds() < 3 && (timer.seconds() < 2.5 || balls < 4)) {
+        while (opModeIsActive() && timer.seconds() < 2 && (timer.seconds() < 1.5 || balls < 4)) {
             update();
             balls = transferBoard.getBallsPassed();
             telemetry.addData("first flower balls shot", balls);
@@ -453,10 +572,10 @@ public class AutoRedRight extends LinearOpMode {
         shooting = false;
     }
 
-    //stays there until it has 4 balls, this many seconds run out, or it's leaveTime
+    //stays there until it has 4 balls, this many seconds run out, or it's leaveAt
     private void waitForFull(double seconds) {
         ElapsedTime timer = new ElapsedTime();
-        while (opModeIsActive() && !full && timer.seconds() < seconds && autoTimer.seconds() < leaveTime) {
+        while (opModeIsActive() && !full && timer.seconds() < seconds && autoTimer.seconds() < leaveAt) {
             update();
         }
     }
@@ -483,7 +602,7 @@ public class AutoRedRight extends LinearOpMode {
             brake();
         }
         follower.update();
-        AutonEnd.pose = follower.pose(); //saved every loop, so it works even if time runs out mid move
+        AutonEnd.save(follower.pose()); //saved every loop, so it works even if time runs out mid move
         updateBoards();
     }
 
