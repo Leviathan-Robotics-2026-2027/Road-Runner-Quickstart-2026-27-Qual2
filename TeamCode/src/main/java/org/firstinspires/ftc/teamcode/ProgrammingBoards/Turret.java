@@ -308,6 +308,13 @@ public class Turret {
         return new double[] {aimDx, aimDy};
     }
 
+    //distance to the goal for the flywheel while shooting on the move, longer when driving away, shorter when driving closer
+    public double getMovingDistance(Pose pose, Twist robotVel) {
+        double[] ahead = aimPoint(pose, robotVel);
+        double[] straight = aimPoint(pose, Twist.zero());
+        return getDistanceToGoal(pose) + Math.hypot(ahead[0], ahead[1]) - Math.hypot(straight[0], straight[1]);
+    }
+
     //returns the pose the april tags say, or null if no good tags are seen
     //2+ tags from one cluster give x, y and heading, 1 tag gives only x and y
     public Pose poseFromTags(Pose pose, Twist robotVel) {

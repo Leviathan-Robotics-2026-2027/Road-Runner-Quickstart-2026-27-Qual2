@@ -7,7 +7,6 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.math.Twist;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
@@ -76,12 +75,15 @@ public class TeleRedRight extends LinearOpMode {
         boolean lastDpadDown = false;
         boolean transferFull = false; //true once cs2 stops the transfer
         boolean full = false; //true once cs1 sees the 4th ball
+        boolean readyBuzzed = false; //already buzzed for these 4 balls
         double color = 0.28; //red
         ElapsedTime fullTimer = new ElapsedTime();  //since the transfer got full
         ElapsedTime transferTimer = new ElapsedTime(); //since cs2 last saw balls
         ElapsedTime matchTimer = new ElapsedTime(); //since start
+        ElapsedTime alarmTimer = new ElapsedTime(); //since the last alarm buzz
 
         while (opModeInInit()) {
+            light.showBattery(battery.getVoltage()); //flashes pink if it's low
             if (useAutonEnd) {
                 if (gamepad1.triangle) {
                     turret.zeroNow(); //only if the turret is off, turn it to face straight by hand first
@@ -98,14 +100,11 @@ public class TeleRedRight extends LinearOpMode {
         matchTimer.reset();
 
         while (opModeIsActive()) {
-            //teleop is over at 2 minutes, rumbles until it's stopped, starts again if another buzz cut it off
-            if (matchTimer.seconds() >= 120) {
-                if (!gamepad1.isRumbling()) {
-                    gamepad1.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
-                }
-                if (!gamepad2.isRumbling()) {
-                    gamepad2.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
-                }
+            //teleop is over at 2 minutes, buzzes on and off like an alarm until it's stopped, not in TeleTestDualController
+            if (useAutonEnd && matchTimer.seconds() >= 120 && alarmTimer.seconds() >= 1) {
+                gamepad1.rumble(500); //half a second on, half a second off
+                gamepad2.rumble(500);
+                alarmTimer.reset();
             }
 
             //resets the location to the closest corner, push flat against both walls first
@@ -176,6 +175,7 @@ public class TeleRedRight extends LinearOpMode {
                 flywheel.setDistance(Turret.getDistanceToGoal(pose));
                 flywheel.setFacingBack(turret.isFacingBack()); //lower speed and p when facing back
                 flywheel.setSideways(turret.isSideways()); //slightly lower when sideways
+                flywheel.setLevelWithGoal(Math.abs(pose.y() - Turret.goalY) <= 9); //slightly lower when y is near -13
             }
             double targetVelocity = flywheel.getShotVelocity() + velocityAdjust;
             flywheel.update(targetVelocity, battery.getVoltage());
@@ -242,9 +242,17 @@ public class TeleRedRight extends LinearOpMode {
                 color = TeleTest.ballColor(full, intake, transfer);
             }
 
+            //two quick buzzes when it's ready to shoot, once for every 4 balls
+            if (!full) {
+                readyBuzzed = false;
+            } else if (!readyBuzzed && turret.isLocked() && Math.abs(targetVelocity - flywheel.returnVel()) <= 20) {
+                gamepad2.rumbleBlips(2);
+                readyBuzzed = true;
+            }
+
             //red with no balls, orange with 2, green with 4, orange and green flash while it's locked on, solid blue for 1 second on a corner reset
-            if (matchTimer.seconds() >= 120) {
-                light.setColor(1); //solid white, teleop is over
+            if (useAutonEnd && matchTimer.seconds() >= 120) {
+                light.setColor(1); //solid white, teleop is over, not in TeleTestDualController
             } else if (matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
                 light.setColor(matchTimer.seconds() % 0.3 < 0.15 ? 1 : 0); //flashes white for 3 seconds, 15 seconds left
             } else {

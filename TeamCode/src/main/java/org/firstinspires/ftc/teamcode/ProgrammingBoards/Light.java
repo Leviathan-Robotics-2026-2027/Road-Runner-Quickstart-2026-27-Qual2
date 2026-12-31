@@ -37,6 +37,11 @@ public class Light {
         blueTimer.reset();
     }
 
+    //call every loop during init, slowly flashes pink when the battery is under 10 volts, off when it's fine
+    public void showBattery(double volts){
+        setColor(volts < 10 && flashTimer.seconds() % 1 < 0.5 ? 0.722 : 0); //0.722 is violet, closest it has to pink
+    }
+
     public void setColor(double color){
         if (blueTimer.seconds() >= 1) {
             showingBlue = false;

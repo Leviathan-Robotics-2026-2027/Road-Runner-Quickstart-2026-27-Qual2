@@ -29,6 +29,7 @@ public class Flywheel {
     private boolean facingBack = false;
     private double pChange = 0; //added to kP right now
     private boolean sideways = false;
+    private boolean levelWithGoal = false;
     private boolean scaling = false; //true once setDistance is called, autons never call it
     private double distance = 47; //inches from the robot center to the goal
     private double smoothVoltage = -1; //battery voltage with the quick dips smoothed out
@@ -56,6 +57,11 @@ public class Flywheel {
         this.sideways = sideways;
     }
 
+    //only used with the distance scaling, call every loop, true when the robot's y is close to the goal's y
+    public void setLevelWithGoal(boolean levelWithGoal){
+        this.levelWithGoal = levelWithGoal;
+    }
+
     //inches from the robot center to the goal, call every loop to scale the speed, uses shotVelocity if this is never called
     public void setDistance(double inches){
         distance = inches;
@@ -80,6 +86,9 @@ public class Flywheel {
     //shotVelocity, higher when far, lower when the turret faces back
     public double getShotVelocity(){
         double velocity = scaling ? speedAt(distance) + shotVelocity - 1430 : shotVelocity;
+        if (scaling && levelWithGoal) {
+            velocity -= 5;
+        }
         if (facingBack) {
             return velocity - (scaling ? 20 : 10); //autons were tuned with 10
         }

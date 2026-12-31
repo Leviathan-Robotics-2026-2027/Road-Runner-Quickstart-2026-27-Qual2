@@ -8,7 +8,6 @@ import com.pedropathing.math.Pose;
 import com.pedropathing.math.Twist;
 import com.qualcomm.robotcore.eventloop.opmode.LinearOpMode;
 import com.qualcomm.robotcore.eventloop.opmode.TeleOp;
-import com.qualcomm.robotcore.hardware.Gamepad;
 import com.qualcomm.robotcore.hardware.VoltageSensor;
 import com.qualcomm.robotcore.util.ElapsedTime;
 
@@ -37,7 +36,6 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 //light is red with no balls, orange with 2, green with 4
 //orange and green flash while the limelight and turret are locked on, white flashes with 15 seconds left, solid blue for 1 second on a corner reset
 //short buzz when the 4th ball is in
-//solid white light and nonstop rumble after 2 minutes
 @Config
 @TeleOp(name = "TeleTest")
 public class TeleTest extends LinearOpMode {
@@ -68,6 +66,8 @@ public class TeleTest extends LinearOpMode {
         ElapsedTime matchTimer = new ElapsedTime(); //since start
         boolean backingUp = false; //true while it drives itself away from the hive, until it has stopped
         boolean shooting = false; //stays true until the bumper is let go, even once the balls are gone
+        boolean feeding = false; //true once the balls can go, stays true until the bumper is let go
+        ElapsedTime shootTimer = new ElapsedTime(); //since shooting started
         Turret turret = new Turret(hardwareMap);
         turret.resetAngle(); //turret must face robot forward at init
         Light light = new Light(hardwareMap);
@@ -84,16 +84,6 @@ public class TeleTest extends LinearOpMode {
         matchTimer.reset();
 
         while (opModeIsActive()) {
-            //teleop is over at 2 minutes, rumbles until it's stopped, starts again if another buzz cut it off
-            if (matchTimer.seconds() >= 120) {
-                if (!gamepad1.isRumbling()) {
-                    gamepad1.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
-                }
-                if (!gamepad2.isRumbling()) {
-                    gamepad2.rumble(Gamepad.RUMBLE_DURATION_CONTINUOUS);
-                }
-            }
-
             //corner reset, works in any corner as long as the robot is pushed flat against both walls
             if (gamepad1.square && !lastSquare) {
                 localizer.setPose(cornerPose(localizer.pose())); //closest corner to where odometry thinks it is
@@ -183,9 +173,11 @@ public class TeleTest extends LinearOpMode {
             }
             if (useScaling) {
                 //faster from far
-                flywheel.setDistance(Turret.getDistanceToGoal(pose));
+                //while shooting it also counts how the robot is moving
+                flywheel.setDistance(shooting ? turret.getMovingDistance(pose, moving) : Turret.getDistanceToGoal(pose));
                 flywheel.setFacingBack(turret.isFacingBack()); //lower speed and p when facing back
                 flywheel.setSideways(turret.isSideways()); //slightly lower when sideways
+                flywheel.setLevelWithGoal(Math.abs(pose.y() - Turret.goalY) <= 9); //slightly lower when y is near -13
             }
 
             flywheel.update(flywheel.getShotVelocity(), battery.getVoltage());
@@ -197,7 +189,15 @@ public class TeleTest extends LinearOpMode {
                 gate.close();
             }
 
-            if (shooting && gate.isReady()) {
+            //waits for the turret to turn to the shoot on the move angle, 0.4 seconds at most
+            if (!shooting) {
+                feeding = false;
+                shootTimer.reset();
+            } else if (gate.isReady() && (Math.abs(turret.getTargetAngle() - turret.getAngle()) < 4 || shootTimer.seconds() > 0.4)) {
+                feeding = true;
+            }
+
+            if (feeding) {
                 //shoots, ignores the color sensors
                 intake.runIntakeNoSensor(Intake.intakeSpeed);
                 transfer.runTransferNoSensor(Transfer.shootSpeed);
@@ -206,14 +206,14 @@ public class TeleTest extends LinearOpMode {
                 intake.runIntakeNoSensor(full ? 0 : Intake.intakeSpeed);
                 transfer.runTransfer(1);
             } else {
-                //still has the 4 balls it started with or the gate is still opening
+                //still has the 4 balls it started with or it's not ready to shoot yet
                 intake.runIntakeNoSensor(0);
                 transfer.runTransfer(0);
             }
 
             //light keeps its color while shooting until it's empty, then checks what's left
             if (shooting) {
-                if (gate.isReady()) {
+                if (feeding) {
                     preloaded = false;
                     if (isEmpty(intake, transfer)) {
                         color = 0.28; //red as soon as the last ball is gone
@@ -241,9 +241,7 @@ public class TeleTest extends LinearOpMode {
                 }
                 color = preloaded ? Light.green : ballColor(full, intake, transfer);
             }
-            if (matchTimer.seconds() >= 120) {
-                light.setColor(1); //solid white, teleop is over
-            } else if (matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
+            if (matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
                 light.setColor(matchTimer.seconds() % 0.3 < 0.15 ? 1 : 0); //flashes white for 3 seconds, 15 seconds left
             } else {
                 light.showBalls(color, turret.isLocked());
