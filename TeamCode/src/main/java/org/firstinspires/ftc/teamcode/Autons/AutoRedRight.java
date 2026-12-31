@@ -29,7 +29,7 @@ public class AutoRedRight extends LinearOpMode {
     public static double flowerMaxTime = 4; //most seconds for the drive to a flower or the last shot
     public static double maxMoveTime = 5; //gives up on a move after this many seconds, so it can't get stuck on a wall
     public static double shortMoveTime = 1.5; //same but for the short straight moves
-    public static double firstAimLeft = 4; //degrees the turret aims to the left for the first shot
+    public static double firstAimLeft = 3; //degrees the turret aims to the left for the first shot
     public static double crossAimLeft = 6; //degrees the turret aims to the left for the shot after the first cross
     public static double flowerAimLeft = 3; //same but for the first flower shot
     public static double preloadAimLeft = 0.5; //same but for the shots from the preload pickup spot

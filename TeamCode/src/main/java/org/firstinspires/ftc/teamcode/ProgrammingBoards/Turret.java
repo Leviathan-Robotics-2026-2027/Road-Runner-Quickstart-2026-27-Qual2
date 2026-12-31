@@ -1076,7 +1076,8 @@ public class Turret {
             }
         }
 
-        double cap = 60.0 / 100; //percent power cap
+        //full power when it's more than 60 degrees off, like the wraparound, 60 percent for normal aiming
+        double cap = smoothAim && Math.abs(error) > 60 ? 1 : 0.6;
         turret.setPower(Math.max(-cap, Math.min(cap, power)));
     }
 
