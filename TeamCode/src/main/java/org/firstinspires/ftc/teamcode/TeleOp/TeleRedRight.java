@@ -190,6 +190,13 @@ public class TeleRedRight extends LinearOpMode {
             } else {
                 //limelight aims when it sees tags, odometry fills in when it doesn't
                 turret.aimWithLimelight(pose, moving, shooting);
+                //locked on but odometry was really off, fixes the location, light turns blue like a corner reset
+                Pose realPose = turret.fixOdometry(pose, still);
+                if (realPose != null) {
+                    localizer.setPose(realPose);
+                    pose = realPose;
+                    light.showBlue();
+                }
             }
 
             //gate is only open while shooting
@@ -253,8 +260,8 @@ public class TeleRedRight extends LinearOpMode {
             //red with no balls, orange with 2, green with 4, orange and green flash while it's locked on, solid blue for 1 second on a corner reset
             if (useAutonEnd && matchTimer.seconds() >= 120) {
                 light.setColor(1); //solid white, teleop is over, not in TeleTestDualController
-            } else if (matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
-                light.setColor(matchTimer.seconds() % 0.3 < 0.15 ? 1 : 0); //flashes white for 3 seconds, 15 seconds left
+            } else if (useAutonEnd && matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
+                light.setColor(matchTimer.seconds() % 0.3 < 0.15 ? 1 : 0); //flashes white for 3 seconds, 15 seconds left, not in TeleTestDualController
             } else {
                 light.showBalls(color, turret.isLocked());
             }

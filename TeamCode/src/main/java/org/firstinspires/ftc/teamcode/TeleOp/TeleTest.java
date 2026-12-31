@@ -34,7 +34,7 @@ import org.firstinspires.ftc.teamcode.pedro.Constants;
 //turret only aims ahead for the robot speed while shooting
 //useScaling makes flywheel speed go up with distance, speed and p go down a little when the turret faces back
 //light is red with no balls, orange with 2, green with 4
-//orange and green flash while the limelight and turret are locked on, white flashes with 15 seconds left, solid blue for 1 second on a corner reset
+//orange and green flash while the limelight and turret are locked on, solid blue for 1 second on a corner reset
 //short buzz when the 4th ball is in
 @Config
 @TeleOp(name = "TeleTest")
@@ -63,11 +63,12 @@ public class TeleTest extends LinearOpMode {
         boolean rampDown = false;
         boolean lastStickButton = false;
         boolean lastSquare = false;
-        ElapsedTime matchTimer = new ElapsedTime(); //since start
         boolean backingUp = false; //true while it drives itself away from the hive, until it has stopped
         boolean shooting = false; //stays true until the bumper is let go, even once the balls are gone
         boolean feeding = false; //true once the balls can go, stays true until the bumper is let go
         ElapsedTime shootTimer = new ElapsedTime(); //since shooting started
+        boolean movingShot = false; //true if it was moving when the last ball was fed
+        ElapsedTime releaseTimer = new ElapsedTime(); //since the bumper was let go
         Turret turret = new Turret(hardwareMap);
         turret.resetAngle(); //turret must face robot forward at init
         Light light = new Light(hardwareMap);
@@ -81,7 +82,6 @@ public class TeleTest extends LinearOpMode {
         VoltageSensor battery = hardwareMap.voltageSensor.iterator().next();
 
         waitForStart();
-        matchTimer.reset();
 
         while (opModeIsActive()) {
             //corner reset, works in any corner as long as the robot is pushed flat against both walls
@@ -109,9 +109,13 @@ public class TeleTest extends LinearOpMode {
             double sin = Math.sin(pose.heading());
             double fieldVelX = moving.vx * cos - moving.vy * sin; //inches per second
             boolean backedUp = fromMiddle >= 56 && Math.abs(fieldVelX) < 3; //all the way back and stopped
+            if (gamepad1.right_bumper) {
+                releaseTimer.reset();
+            }
             if (!gamepad1.right_bumper) {
                 backingUp = false;
-                shooting = false;
+                //on the move it keeps shooting 0.3 seconds longer, so the gate doesn't close on a ball going through
+                shooting = feeding && movingShot && releaseTimer.seconds() < 0.3;
             } else if (tooClose && color == Light.green) {
                 //4 balls and too close, has to back up first, fewer than 4 can shoot from anywhere
                 shooting = false;
@@ -137,7 +141,7 @@ public class TeleTest extends LinearOpMode {
                 strafe = fieldX * sin - fieldY * cos;
             }
 
-            double topSpeed = shooting || backingUp ? 0.5 : 1; //slower while shooting
+            double topSpeed = shooting ? 0.6 : backingUp ? 0.5 : 1; //slower while shooting
             double scale = topSpeed - (topSpeed - 0.4) * gamepad1.right_trigger; //0.4 speed with the trigger all the way pressed
             //keeps every wheel at 1 or less so it still goes the right direction
             //backing up only runs at half, so it can use more of each wheel when the robot is diagonal
@@ -170,11 +174,18 @@ public class TeleTest extends LinearOpMode {
                 }
             } else {
                 turret.aimWithLimelight(pose, moving, shooting);
+                //locked on but odometry was really off, fixes the location, light turns blue like a corner reset
+                Pose realPose = turret.fixOdometry(pose, still);
+                if (realPose != null) {
+                    localizer.setPose(realPose);
+                    pose = realPose;
+                    light.showBlue();
+                }
             }
             if (useScaling) {
                 //faster from far
                 //while shooting it also counts how the robot is moving
-                flywheel.setDistance(shooting ? turret.getMovingDistance(pose, moving) : Turret.getDistanceToGoal(pose));
+                flywheel.setDistance(shooting ? turret.getMovingDistance(pose) : Turret.getDistanceToGoal(pose));
                 flywheel.setFacingBack(turret.isFacingBack()); //lower speed and p when facing back
                 flywheel.setSideways(turret.isSideways()); //slightly lower when sideways
                 flywheel.setLevelWithGoal(Math.abs(pose.y() - Turret.goalY) <= 9); //slightly lower when y is near -13
@@ -193,13 +204,16 @@ public class TeleTest extends LinearOpMode {
             if (!shooting) {
                 feeding = false;
                 shootTimer.reset();
-            } else if (gate.isReady() && (Math.abs(turret.getTargetAngle() - turret.getAngle()) < 4 || shootTimer.seconds() > 0.4)) {
+            } else if (gate.isReady() && (turret.aimReady() || shootTimer.seconds() > 0.4)) {
                 feeding = true;
             }
 
             if (feeding) {
                 //shoots, ignores the color sensors
                 intake.runIntakeNoSensor(Intake.intakeSpeed);
+                if (gamepad1.right_bumper) { //stays the same after letting go, even if the robot stops
+                    movingShot = !still;
+                }
                 transfer.runTransferNoSensor(Transfer.shootSpeed);
             } else if (!shooting && !preloaded) {
                 //always intaking, transfer stops from cs2, intake stops once all 4 are in
@@ -241,11 +255,7 @@ public class TeleTest extends LinearOpMode {
                 }
                 color = preloaded ? Light.green : ballColor(full, intake, transfer);
             }
-            if (matchTimer.seconds() >= 105 && matchTimer.seconds() < 108) {
-                light.setColor(matchTimer.seconds() % 0.3 < 0.15 ? 1 : 0); //flashes white for 3 seconds, 15 seconds left
-            } else {
-                light.showBalls(color, turret.isLocked());
-            }
+            light.showBalls(color, turret.isLocked());
 
             telemetry.addData("Target", flywheel.getShotVelocity());
             telemetry.addData("Actual", flywheel.returnVel());

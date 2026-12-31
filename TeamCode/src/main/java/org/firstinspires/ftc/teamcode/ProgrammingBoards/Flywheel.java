@@ -87,7 +87,7 @@ public class Flywheel {
     public double getShotVelocity(){
         double velocity = scaling ? speedAt(distance) + shotVelocity - 1430 : shotVelocity;
         if (scaling && levelWithGoal) {
-            velocity -= 5;
+            velocity -= 7.5;
         }
         if (facingBack) {
             return velocity - (scaling ? 20 : 10); //autons were tuned with 10

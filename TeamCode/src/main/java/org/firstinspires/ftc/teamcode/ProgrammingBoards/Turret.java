@@ -35,7 +35,7 @@ public class Turret {
 
     //shoot on the move, aims ahead or behind the goal so the robot's momentum carries the ball in
     public static boolean shootOnMove = true; //false aims straight at the goal
-    public static double leadScale = 1.2; //1 is full correction, 0.5 is half
+    public static double leadScale = 1.1; //1 is full correction, 0.5 is half
 
     //pushes against the spin when the turret should stop
     public static double brakeGain = 0.2; //percent power per degree per second
@@ -90,6 +90,11 @@ public class Turret {
     private Pose resetPose = null; //the corner it was reset in
     private boolean fixZeroNext = false; //true after a corner reset, until the limelight is sure
     private boolean pivotAtCenter = false; //true ignores turretOffsetX
+    private double leadVelX = 0, leadVelY = 0; //robot speed on the field used to aim ahead, smoothed, 0 when not shooting
+    private boolean leadReady = true; //false while the aim ahead is still catching up
+    private final double[] fixX = new double[10], fixY = new double[10]; //robot locations from the tags, for fixOdometry
+    private int fixCount = 0;
+    private double lastFixTime = -1;
     private double aimOffset = 0; //manual aim fix, counterclockwise is positive
     private Limelight3A limelight;
     private final ElapsedTime settleTimer = new ElapsedTime();
@@ -288,7 +293,7 @@ public class Turret {
 
     //inches {x, y} on the field from the turret to where it should aim
     //the ball keeps the robot's speed, so while moving this is ahead of or behind the goal
-    private double[] aimPoint(Pose pose, Twist robotVel) {
+    private double[] aimPoint(Pose pose, double velX, double velY) {
         double cos = Math.cos(pose.heading());
         double sin = Math.sin(pose.heading());
         double dx = getGoalX(pose) - (pose.x() + offsetX() * cos - turretOffsetY * sin);
@@ -302,17 +307,37 @@ public class Turret {
         double aimDy = dy;
         for (int i = 0; i < 2; i++) {
             double flightTime = Math.hypot(aimDx, aimDy) / 100; //ball flies 100 inches per second flat, lower aims further ahead
-            aimDx = dx - (robotVel.vx * cos - robotVel.vy * sin) * flightTime * leadScale;
-            aimDy = dy - (robotVel.vx * sin + robotVel.vy * cos) * flightTime * leadScale;
+            aimDx = dx - velX * flightTime * leadScale;
+            aimDy = dy - velY * flightTime * leadScale;
         }
-        return new double[] {aimDx, aimDy};
+        //never aims more than 15 inches off the goal, the other color's hive is 26 inches away
+        double lead = Math.hypot(aimDx - dx, aimDy - dy);
+        double keep = lead > 15 ? 15 / lead : 1;
+        return new double[] {dx + (aimDx - dx) * keep, dy + (aimDy - dy) * keep};
     }
 
     //distance to the goal for the flywheel while shooting on the move, longer when driving away, shorter when driving closer
-    public double getMovingDistance(Pose pose, Twist robotVel) {
-        double[] ahead = aimPoint(pose, robotVel);
-        double[] straight = aimPoint(pose, Twist.zero());
+    public double getMovingDistance(Pose pose) {
+        double[] ahead = aimPoint(pose, leadVelX, leadVelY);
+        double[] straight = aimPoint(pose, 0, 0);
         return getDistanceToGoal(pose) + Math.hypot(ahead[0], ahead[1]) - Math.hypot(straight[0], straight[1]);
+    }
+
+    //glides the aim ahead in and out, so the turret doesn't jump when shooting starts or shake when the speed reading does
+    private void updateLead(Pose pose, Twist robotVel, boolean shooting, double dt) {
+        double cos = Math.cos(pose.heading());
+        double sin = Math.sin(pose.heading());
+        double goX = shooting ? robotVel.vx * cos - robotVel.vy * sin : 0;
+        double goY = shooting ? robotVel.vx * sin + robotVel.vy * cos : 0;
+        double follow = 1 - Math.exp(-dt / 0.1); //0.1 seconds behind, higher is smoother but slower
+        leadVelX += follow * (goX - leadVelX);
+        leadVelY += follow * (goY - leadVelY);
+        leadReady = Math.hypot(goX - leadVelX, goY - leadVelY) < 8; //inches per second
+    }
+
+    //true when the turret is within 4 degrees and done turning to the shoot on the move angle
+    public boolean aimReady() {
+        return leadReady && Math.abs(targetAngle - getAngle()) < 4;
     }
 
     //returns the pose the april tags say, or null if no good tags are seen
@@ -628,8 +653,8 @@ public class Turret {
         return new double[] {robot[0], robot[1], heading, Math.sqrt(squaredError / points.size())};
     }
 
-    //lead aims ahead or behind the goal to make up for the robot's speed
-    private void aimAtGoal(Pose pose, Twist robotVel, boolean lead) {
+    //aims ahead or behind the goal to make up for the robot's speed, see updateLead
+    private void aimAtGoal(Pose pose, Twist robotVel) {
         //under the goal, just hold still
         if (inDeadzone(pose)) {
             brake();
@@ -644,7 +669,7 @@ public class Turret {
         double fieldVelX = robotVel.vx * cos - robotVel.vy * sin;
         double fieldVelY = robotVel.vx * sin + robotVel.vy * cos;
 
-        double[] aim = aimPoint(pose, lead ? robotVel : Twist.zero());
+        double[] aim = aimPoint(pose, leadVelX, leadVelY);
         double dx = aim[0];
         double dy = aim[1];
         double distSq = dx * dx + dy * dy;
@@ -856,7 +881,9 @@ public class Turret {
         smoothAim = true;
         double dt = Math.min(0.1, trimTimer.seconds());
         trimTimer.reset();
-        double off = tagError(pose, robotVel);
+        boolean moving = Math.hypot(robotVel.vx, robotVel.vy) > 3 || Math.abs(Math.toDegrees(robotVel.omega)) > 10;
+        boolean onTheMove = shooting && moving; //pictures are shakier while driving, so it's less picky and the limelight keeps aiming
+        double off = tagError(pose, robotVel, onTheMove ? 150 : 100);
         if (!Double.isNaN(off)) {
             if (recentTimer.seconds() > 0.25) {
                 recentCount = 0; //tags were gone for a bit, starts over
@@ -869,8 +896,7 @@ public class Turret {
             recentCount++;
         }
 
-        boolean moving = Math.hypot(robotVel.vx, robotVel.vy) > 3 || Math.abs(Math.toDegrees(robotVel.omega)) > 10;
-        double average = sureAverage();
+        double average = sureAverage(onTheMove ? 4 : 1.5);
         if (fixZeroNext && pose.distance(resetPose) > 6) {
             fixZeroNext = false; //drove away before the limelight was sure, location isn't exact anymore
         }
@@ -901,7 +927,64 @@ public class Turret {
             double keep = lockedPose == null ? 0 : Math.max(0, 1 - pose.distance(lockedPose) / 36);
             tagTrim += Math.min(1, 6 * dt) * (lockedTrim * keep - tagTrim);
         }
-        aimAtGoal(pose, robotVel, shooting);
+        updateLead(pose, robotVel, shooting, dt);
+        aimAtGoal(pose, robotVel);
+    }
+
+    //call every loop after aimWithLimelight, gives the real location if odometry is really off, null if it's fine
+    //only when it's locked on, not moving, and the limelight had to turn the turret 10 or more degrees away from where odometry aimed
+    //only fixes x and y, the heading comes from the imu
+    public Pose fixOdometry(Pose pose, boolean still) {
+        if (!still || !isLocked() || fixZeroNext || Math.abs(tagTrim) < 10 || getTagCount() < 3) {
+            fixCount = 0;
+            return null;
+        }
+        LLResult result = limelight.getLatestResult();
+        if (!hasTags(result) || lastTrimTime == lastFixTime) { //lastTrimTime is the newest picture
+            return null;
+        }
+        lastFixTime = lastTrimTime;
+        double[] solved = solveStart(result);
+        if (solved == null) {
+            return null;
+        }
+        fixX[fixCount] = solved[0];
+        fixY[fixCount] = solved[1];
+        fixCount++;
+        if (fixCount < fixX.length) {
+            return null;
+        }
+        fixCount = 0; //starts over if this one isn't good enough
+
+        double[] sortedX = fixX.clone();
+        double[] sortedY = fixY.clone();
+        java.util.Arrays.sort(sortedX);
+        java.util.Arrays.sort(sortedY);
+        //pictures have to agree within 4 inches, ignores the highest and lowest one
+        if (sortedX[8] - sortedX[1] > 4 || sortedY[8] - sortedY[1] > 4) {
+            return null;
+        }
+        Pose real = new Pose(sortedX[5], sortedY[5], pose.heading());
+        if (real.distance(pose) < 6 || inDeadzone(real)) {
+            return null; //location is fine, something else is off
+        }
+        //the new location has to explain most of the turn, or the turret's 0 is what's off and not odometry
+        double newTrim = tagTrim + goalDirection(pose) - goalDirection(real);
+        newTrim -= 360 * Math.round(newTrim / 360);
+        if (Math.abs(newTrim) > Math.abs(tagTrim) / 2) {
+            return null;
+        }
+        resetTagTrim();
+        tagTrim = newTrim; //keeps the turret pointing at the same spot
+        lockedTrim = newTrim;
+        lockedPose = real;
+        return real;
+    }
+
+    //degrees on the field from the turret to the goal
+    private double goalDirection(Pose pose) {
+        double[] aim = aimPoint(pose, 0, 0);
+        return Math.toDegrees(Math.atan2(aim[1], aim[0]));
     }
 
     //true while the limelight is locked on the tags and the turret is within 3 degrees, turns on right away
@@ -911,9 +994,9 @@ public class Turret {
     }
 
     //average of the pictures that agree, NaN when it's not sure
-    //sure means 3 of the last 5 pictures are within 1.5 degrees of the middle one, so 1 bad picture doesn't matter
+    //sure means 3 of the last 5 pictures are within this many degrees of the middle one, so 1 bad picture doesn't matter
     //the first 2 pictures are enough if they agree within 1 degree and have 2 or more tags
-    private double sureAverage() {
+    private double sureAverage(double degrees) {
         if (recentCount < 2 || recentTimer.seconds() > 0.25) {
             return Double.NaN;
         }
@@ -926,7 +1009,7 @@ public class Turret {
         double sum = 0;
         int agree = 0;
         for (double off : sorted) {
-            if (Math.abs(off - middle) <= 1.5) {
+            if (Math.abs(off - middle) <= degrees) {
                 sum += off;
                 agree++;
             }
@@ -957,7 +1040,8 @@ public class Turret {
     }
 
     //degrees from where odometry points to where the tags are, NaN if there's no new picture to use
-    private double tagError(Pose pose, Twist robotVel) {
+    //maxSpin is how fast the camera can turn before pictures are too blurry, degrees per second
+    private double tagError(Pose pose, Twist robotVel, double maxSpin) {
         if (limelight == null) {
             limelightStatus = "not found in the config";
             return Double.NaN;
@@ -972,7 +1056,7 @@ public class Turret {
             limelightStatus = "off, under the goal";
             return Double.NaN;
         }
-        if (Math.abs(getRate() + Math.toDegrees(robotVel.omega)) > 100) { //degrees per second the camera really turns, too blurry
+        if (Math.abs(getRate() + Math.toDegrees(robotVel.omega)) > maxSpin) { //how fast the camera really turns
             limelightStatus = "waiting, camera is moving fast";
             return Double.NaN;
         }

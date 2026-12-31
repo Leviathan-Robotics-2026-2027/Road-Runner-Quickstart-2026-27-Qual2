@@ -119,10 +119,10 @@ public class Transfer {
         return power;
     }
 
-    //true when yellow has been seen for 0.75 seconds
+    //true when yellow has been seen for 0.5 seconds
     public boolean isStopped(){
         updateSensor();
-        return seesYellow && yellowTimer.seconds() >= 0.25 + 0.5; //0.25 seconds of yellow counts as 2 balls, then runs 0.5 longer
+        return seesYellow && yellowTimer.seconds() >= 0.5; //0.25 seconds of yellow counts as 2 balls, then runs 0.25 longer
     }
 
     //true when a ball has been seen for this many seconds, quick dropouts are ignored, doesn't stop anything

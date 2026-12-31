@@ -22,7 +22,7 @@ import org.firstinspires.ftc.teamcode.ProgrammingBoards.Transfer;
 import org.firstinspires.ftc.teamcode.ProgrammingBoards.Turret;
 import org.firstinspires.ftc.teamcode.pedro.Constants;
 
-//movements from meep meep, every movement is its own path so things can go between them
+//movements from MeepMeep, every movement is its own path so things can go between them
 @Config
 @Autonomous(name = "AutoRedRight")
 public class AutoRedRight extends LinearOpMode {
